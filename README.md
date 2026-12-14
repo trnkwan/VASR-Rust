@@ -1,0 +1,61 @@
+# VASR v2.0 — VALORANT Auto Stretch Res (Rust + Tauri v2)
+
+[Tiếng Việt](#tiếng-việt) · [English](#english)
+
+> Phiên bản viết lại hoàn toàn bằng **Rust + Tauri v2** (không cần Python, không cần .NET, không cần Node.js): 1 file `.exe` native duy nhất (~9.7 MB), RAM chạy nền cực nhẹ, giao diện **Tactical Dark** có GPU animation mượt và đầy đủ Overlay trong game.
+
+---
+
+## Tiếng Việt
+
+### Tính năng chính
+- **Auto Stretch Res & Log Watcher:** Tự động đổi độ phân giải màn hình qua Win32 API (`ChangeDisplaySettingsExW`) giữa **Match Stretch**, **Lobby Stretch** và **Native Desktop** dựa trên `ShooterGame.log` (`MENUS`, `PREGAME`, `LOADING`, `INGAME`), tự khôi phục độ phân giải gốc khi thoát VALORANT.
+- **Phím tắt toàn cục & System Tray:**
+  - **`F9`** (mặc định): Đảo nhanh giữa Match Stretch và Native Desktop.
+  - **`Ctrl+Shift+O`** (mặc định): Bật/tắt **In-Game Quick Overlay** trong suốt ngay trên màn hình game (khuyến nghị dùng Borderless Windowed).
+  - Đóng cửa sổ sẽ tự thu gọn xuống **System Tray** và có cơ chế **Single Instance** (chống mở trùng nhiều tiến trình).
+- **OSD Notification (Click-through):** Thẻ thông báo trượt ra ở góc màn hình khi đổi res / chỉnh nhạc / bật tối ưu mà không cướp chuột hay focus game.
+- **Desktop Saturation (`COLOR`):** Tăng độ bão hòa màu `100% – 200%` bằng **Windows Magnification API** (`Magnification.dll`), hỗ trợ chế độ **chỉ bật khi VALORANT ở phía trước** (Alt-Tab tự trả màu gốc) và tự khôi phục khi thoát app.
+- **System Tuning (`TUNING`):** Kích hoạt **Ultimate Performance Power Plan** (`powercfg` có xác minh readback), chỉnh **CPU Priority (`HIGH`)** và **CPU Affinity** (tách Core 0) cho `VALORANT-Win64-Shipping.exe`.
+- **Instalock Agent (Opt-in):** Lưới chọn Agent có ô tìm kiếm, tùy chỉnh delay `0–60s`, tự đồng bộ Agent mới từ `Valorant-API`.
+  > *Lưu ý:* Instalock dùng unofficial Riot Client API và tắt mặc định — hãy cân nhắc trước khi sử dụng.
+- **Media Controls:** Điều khiển nhạc trực tiếp (`Prev / Play-Pause / Next / Vol- / Mute / Vol+`) qua Win32 `SendInput` cho Spotify, YouTube Music, Chrome, Edge, Firefox...
+- **Game Patch & Release Updater (`UPDATE`):** Kiểm tra phiên bản live VALORANT, kiểm tra tương thích `ShooterGame.log`, đồng bộ Agent mới từ `Valorant-API`, và kiểm tra bản phát hành mới trên GitHub Releases.
+
+### Cách biên dịch (Build từ source)
+Yêu cầu trên Windows: **Rust (`rustup`)** và **Visual Studio C++ Build Tools** *(không cần cài Node.js)*.
+
+```powershell
+cd src-tauri
+cargo build --release
+```
+
+File thực thi sau khi build nằm tại `src-tauri\target\release\vasr-driver.exe`.
+*(Nên chạy với quyền Administrator nếu bạn muốn dùng tính năng `TUNE GAME` cho VALORANT.)*
+
+---
+
+## English
+
+### Features
+- **Auto Stretch Res & Log Watcher:** Native Win32 display switching (`ChangeDisplaySettingsExW`) across **Match Stretch**, **Lobby Stretch**, and **Native Desktop** driven by `ShooterGame.log`, automatically restoring native resolution when VALORANT exits.
+- **Global Hotkeys, Overlays & Single Instance:**
+  - **`F9`** (default): Toggle Match Stretch / Native Desktop.
+  - **`Ctrl+Shift+O`** (default): Toggle translucent **In-Game Quick Overlay** (use Borderless Windowed mode).
+  - Click-through **OSD notifications** at top-right without stealing game focus.
+  - Minimizes cleanly to **System Tray** with **Single-Instance** protection.
+- **Desktop Saturation:** `100%–200%` color saturation via the documented Windows **Magnification API** with optional VALORANT focus-only mode and automatic restore on exit.
+- **System Tuning:** Unlocks/activates **Ultimate Performance** power scheme and tunes `VALORANT-Win64-Shipping.exe` priority & CPU affinity (Core 0 isolation).
+- **Opt-in Instalock:** Dynamic agent catalog synced from `Valorant-API`, search filter, and configurable `0–60s` delay. *(Uses unofficial Riot Client API; disabled by default.)*
+- **Universal Media Deck:** Native Win32 media keys supporting Spotify, YouTube Music, and browsers without an external helper process.
+- **Patch & Release Updater:** Checks live VALORANT patch version, verifies `ShooterGame.log` marker compatibility, syncs new playable agents, and checks GitHub Releases.
+
+### Build from source
+Requirements on Windows: **Rust (`rustup`)** and **Visual Studio C++ Build Tools** *(no Node.js required)*.
+
+```powershell
+cd src-tauri
+cargo build --release
+```
+
+The standalone release binary is output to `src-tauri\target\release\vasr-driver.exe`.

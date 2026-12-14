@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: Consolas, "Segoe UI", monospace;
+      user-select: none;
+    }
+    .osd-card {
+      width: 100%; height: 100%;
+      background: rgba(9, 11, 15, 0.90);
+      border: 1px solid rgba(0, 229, 255, 0.45);
+      border-left: 4px solid #10b981;
+      border-radius: 8px;
+      padding: 12px 16px;
+      display: flex; flex-direction: column; justify-content: center; gap: 4px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      animation: slideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .osd-title {
+      font-size: 10px; font-weight: 700; letter-spacing: 1px;
+      color: #9ca3af;
+    }
+    .osd-row {
+      display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+    }
+    .osd-label { font-size: 12px; color: #e5e7eb; }
+    .osd-value { font-size: 20px; font-weight: 700; color: #10b981; }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateX(26px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+  </style>
+</head>
+<body>
+  <div id="card" class="osd-card">
+    <div id="title" class="osd-title">VASR // OSD</div>
+    <div class="osd-row">
+      <span id="label" class="osd-label">RESOLUTION</span>
+      <span id="value" class="osd-value">1920x1080</span>
+    </div>
+  </div>
+  <script>
+    const { listen } = window.__TAURI__.event;
+    listen("vasr://osd", (ev) => {
+      const p = ev.payload;
+      const card = document.getElementById("card");
+      document.getElementById("title").textContent = p.title;
+      document.getElementById("label").textContent = p.label;
+      const val = document.getElementById("value");
+      val.textContent = p.value;
+      val.style.color = p.color;
+      card.style.borderLeftColor = p.color;
+      card.style.animation = "none";
+      void card.offsetWidth;
+      card.style.animation = "slideIn 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+    });
+  </script>
+</body>
+</html>
