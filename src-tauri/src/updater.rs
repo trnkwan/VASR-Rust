@@ -141,6 +141,8 @@ pub async fn check_game_patch() -> Result<GamePatchStatus, String> {
         .send()
         .await
         .map_err(|e| format!("Không kết nối được Valorant-API: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Valorant-API lỗi HTTP: {e}"))?
         .json()
         .await
         .map_err(|e| format!("JSON Valorant-API lỗi: {e}"))?;
@@ -150,7 +152,9 @@ pub async fn check_game_patch() -> Result<GamePatchStatus, String> {
         .riot_client_version
         .or(resp.data.version)
         .unwrap_or_else(|| "Unknown".into());
-    let (local, ok, msg) = inspect_local_log();
+    let (local, ok, msg) = tokio::task::spawn_blocking(inspect_local_log)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?;
     let mismatch = !live.is_empty() && !local.is_empty() && live != local;
 
     Ok(GamePatchStatus {
@@ -173,6 +177,8 @@ pub async fn sync_agents() -> Result<AgentSyncStatus, String> {
         .send()
         .await
         .map_err(|e| format!("Không tải được danh sách Agent: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("Valorant-API Agents lỗi HTTP: {e}"))?
         .json()
         .await
         .map_err(|e| format!("JSON Agent lỗi: {e}"))?;
@@ -200,8 +206,9 @@ pub async fn sync_agents() -> Result<AgentSyncStatus, String> {
     fs::create_dir_all(&cache_dir).map_err(|e| format!("Tạo thư mục cache lỗi: {e}"))?;
     let payload = serde_json::json!({ "version": 1, "agents": existing });
     let tmp = cache_file.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(&payload).unwrap())
-        .map_err(|e| format!("Ghi cache lỗi: {e}"))?;
+    let json = serde_json::to_string_pretty(&payload)
+        .map_err(|e| format!("Serialize cache lỗi: {e}"))?;
+    fs::write(&tmp, json).map_err(|e| format!("Ghi cache lỗi: {e}"))?;
     fs::rename(&tmp, &cache_file).map_err(|e| format!("Lưu cache lỗi: {e}"))?;
 
     Ok(AgentSyncStatus {
@@ -218,6 +225,8 @@ pub async fn check_github_release() -> Result<ReleaseStatus, String> {
         .send()
         .await
         .map_err(|e| format!("Không kết nối được GitHub: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("GitHub API lỗi HTTP: {e}"))?
         .json()
         .await
         .map_err(|e| format!("JSON GitHub lỗi: {e}"))?;

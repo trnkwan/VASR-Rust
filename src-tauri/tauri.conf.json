@@ -19,7 +19,7 @@
         "resizable": true,
         "decorations": true,
         "center": true,
-        "backgroundColor": "#090b0f"
+        "backgroundColor": "#000000"
       },
       {
         "label": "osd",
@@ -43,7 +43,7 @@
         "url": "overlay.html",
         "title": "VASR Quick Overlay",
         "width": 460,
-        "height": 340,
+        "height": 380,
         "resizable": false,
         "decorations": false,
         "transparent": true,
@@ -51,6 +51,23 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "center": true,
+        "visible": false
+      },
+      {
+        "label": "music",
+        "url": "music.html",
+        "title": "VASR Music HUD",
+        "width": 324,
+        "height": 86,
+        "x": 24,
+        "y": 24,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
         "visible": false
       }
     ],

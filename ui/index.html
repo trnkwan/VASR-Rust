@@ -50,9 +50,9 @@
           <button id="btn-power" class="btn">MAX CLOCK</button>
         </div>
         <div class="media-deck">
-          <button class="btn media-btn" data-media="prev" title="Previous">&#9198;</button>
-          <button class="btn primary media-btn" data-media="play_pause" title="Play / Pause">&#9199;</button>
-          <button class="btn media-btn" data-media="next" title="Next">&#9197;</button>
+          <button class="btn media-btn" data-media="prev" title="Previous">|&lt;&lt;</button>
+          <button class="btn primary media-btn" data-media="play_pause" title="Play / Pause">&gt;||</button>
+          <button class="btn media-btn" data-media="next" title="Next">&gt;&gt;|</button>
           <button class="btn media-btn" data-media="vol_down" title="Volume -">VOL-</button>
           <button class="btn media-btn" data-media="mute" title="Mute">MUTE</button>
           <button class="btn media-btn" data-media="vol_up" title="Volume +">VOL+</button>
@@ -77,6 +77,7 @@
         <button class="tab-btn" data-tab="color">COLOR</button>
         <button class="tab-btn" data-tab="instalock">INSTALOCK</button>
         <button class="tab-btn" data-tab="update" id="tab-btn-update">UPDATE</button>
+        <button class="tab-btn" data-tab="guide">HDSD</button>
       </nav>
 
       <!-- Console Tab -->
@@ -107,20 +108,52 @@
             </div>
             <input type="checkbox" id="chk-anim" class="switch" />
           </label>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Music HUD Overlay (ytm-rs / SMTC)</div>
+              <div class="toggle-desc">Hiện ảnh bìa, tên bài hát &amp; thanh tiến độ trong suốt, click-through ở góc màn hình</div>
+            </div>
+            <input type="checkbox" id="chk-music-ov" class="switch" />
+          </label>
+          <div class="res-row" style="margin-top: 8px;">
+            <label for="sel-music-mode">MUSIC HUD MODE</label>
+            <select id="sel-music-mode" class="tactical-select">
+              <option value="ingame">In-Game Only (Discord style)</option>
+              <option value="popup">Popup 5s khi đổi bài</option>
+              <option value="always">Always On</option>
+            </select>
+          </div>
+          <div class="res-row" style="margin-top: 6px;">
+            <label for="sel-music-corner">MUSIC HUD CORNER</label>
+            <select id="sel-music-corner" class="tactical-select">
+              <option value="top-right">Top Right</option>
+              <option value="top-left">Top Left</option>
+              <option value="bottom-left">Bottom Left</option>
+              <option value="bottom-right">Bottom Right</option>
+            </select>
+          </div>
           <div class="res-row" style="margin-top: 10px;">
             <label for="inp-hotkey">MATCH / NATIVE HOTKEY</label>
             <div style="display:flex; gap:8px;">
-              <input id="inp-hotkey" class="tactical-input" value="F9" />
-              <button id="btn-save-hk" class="btn primary">SAVE</button>
+              <input id="inp-hotkey" class="tactical-input hotkey-recorder" readonly placeholder="Click để ghi..." title="Click để ghi phím tắt mới (ESC để hủy)" />
+              <button id="btn-reset-hk" class="btn" title="Khôi phục 3 phím tắt mặc định">RESET</button>
             </div>
           </div>
           <div class="res-row">
             <label for="inp-ov-hotkey">IN-GAME OVERLAY HOTKEY</label>
             <div style="display:flex; gap:8px;">
-              <input id="inp-ov-hotkey" class="tactical-input" style="width:130px;" value="Ctrl+Shift+O" />
+              <input id="inp-ov-hotkey" class="tactical-input hotkey-recorder" readonly placeholder="Click để ghi..." title="Click để ghi phím tắt mới (ESC để hủy)" />
               <button id="btn-test-ov" class="btn">OPEN</button>
             </div>
           </div>
+          <div class="res-row">
+            <label for="inp-ytm-hotkey">FULL YTM-RS OVERLAY HOTKEY</label>
+            <div style="display:flex; gap:8px;">
+              <input id="inp-ytm-hotkey" class="tactical-input hotkey-recorder" readonly placeholder="Click để ghi..." title="Click để ghi phím tắt mới (ESC để hủy)" />
+              <button id="btn-test-ytm" class="btn primary">TOGGLE</button>
+            </div>
+          </div>
+          <div class="muted-text" style="margin: 4px 0 0;">CLICK Ô PHÍM ĐỂ GHI &amp; TỰ ĐỘNG LƯU · ESC ĐỂ HỦY</div>
         </div>
 
         <div class="card">
@@ -139,6 +172,71 @@
             </div>
             <input type="checkbox" id="chk-aff" class="switch" />
           </label>
+        </div>
+
+        <div class="card">
+          <div class="section-title">VOICE / TEXT SWAP &amp; VNG PAKS (OPT-IN)</div>
+          <div class="caution-box">
+            <strong>[!] CAUTION // RỦI RO VANGUARD:</strong> Riot không hỗ trợ tách ngôn ngữ Voice/Text hoặc xóa file <code>VNGLogo-WindowsClient.*</code>. Thao tác này chỉnh trực tiếp thư mục <code>ShooterGame\Content\Paks</code> — có rủi ro bị Vanguard báo lỗi toàn vẹn hoặc khóa tài khoản (dùng tự chịu trách nhiệm). Sau mỗi bản patch lớn Riot có thể tự tải lại file gốc.
+          </div>
+          <div class="res-row" style="margin-top: 8px;">
+            <label for="inp-paks-dir">VALORANT PAKS DIR</label>
+            <div style="display:flex; gap:6px; flex:1; justify-content:flex-end;">
+              <input id="inp-paks-dir" class="tactical-input" style="flex:1; max-width:290px; text-align:left; text-transform:none;" placeholder="Auto-detect ShooterGame\Content\Paks" />
+              <button id="btn-vs-scan" class="btn">SCAN</button>
+            </div>
+          </div>
+          <div class="kv"><span>Detected Voice Packs</span><strong id="vs-locales">--</strong></div>
+          <div class="kv"><span>Backed-up Text Packs</span><strong id="vs-backup">--</strong></div>
+          <div class="kv"><span>Swap Status</span><strong id="vs-state">STANDBY</strong></div>
+          <div class="kv"><span>VNG Logo / Blood Patch</span><strong id="vs-vng">--</strong></div>
+          <div class="kv"><span>Chinese (zh_CN) YAML</span><strong id="vs-zhcn">--</strong></div>
+          <div class="res-row" style="margin-top: 6px;">
+            <label for="sel-text-locale">TEXT LANGUAGE (KEEP)</label>
+            <select id="sel-text-locale" class="tactical-select" style="width:230px;"></select>
+          </div>
+          <div class="res-row" style="margin-top: 6px;">
+            <label for="sel-voice-locale">AGENT VOICE (16 DUBBED)</label>
+            <select id="sel-voice-locale" class="tactical-select" style="width:230px;"></select>
+          </div>
+          <div class="btn-grid three" style="margin-top: 8px;">
+            <button id="btn-vs-backup" class="btn">1. BACKUP TEXT</button>
+            <button id="btn-vs-apply" class="btn primary">2. APPLY SWAP</button>
+            <button id="btn-vs-restore" class="btn danger">3. RESTORE TEXT</button>
+          </div>
+          <div class="btn-grid two" style="margin-top: 6px;">
+            <button id="btn-vng-remove" class="btn danger">REMOVE VNG LOGO + YELLOW BLOOD</button>
+            <button id="btn-vng-restore" class="btn">RESTORE VNG LOGO</button>
+          </div>
+          <div class="btn-grid two" style="margin-top: 6px;">
+            <button id="btn-zhcn-unlock" class="btn">UNLOCK zh_CN (RIOT YAML)</button>
+            <button id="btn-zhcn-restore" class="btn">RESTORE RIOT YAML</button>
+          </div>
+          <p id="vs-msg" class="muted-text" style="margin-bottom:6px;"></p>
+          <details class="guide-box">
+            <summary>[?] HƯỚNG DẪN SỬ DỤNG (VOICE SWAP / zh_CN / VNG LOGO)</summary>
+            <div class="guide-body">
+              <div><strong>A. Voice JP / KR / các ngôn ngữ khác + Text EN:</strong></div>
+              <ol>
+                <li>Để VALORANT ở ngôn ngữ Text muốn giữ (vd: <code>en_US</code>) → đóng game → bấm <code>1. BACKUP TEXT</code>.</li>
+                <li>Mở Riot Client → đổi ngôn ngữ game sang ngôn ngữ Voice muốn dùng (vd: <code>ja_JP</code>, <code>ko_KR</code>) → chờ tải xong → đóng game.</li>
+                <li>Chọn <code>TEXT = en_US</code>, <code>AGENT VOICE = ja_JP / ko_KR</code> → bấm <code>2. APPLY SWAP</code>.</li>
+                <li>Khi có patch mới hoặc muốn trả về gốc: đóng game → bấm <code>3. RESTORE TEXT</code>.</li>
+              </ol>
+              <div><strong>B. Voice Tiếng Trung Giản Thể (<code>zh_CN</code>) + Text EN:</strong></div>
+              <ol>
+                <li>Làm Bước 1 ở mục A để backup <code>en_US</code> trước.</li>
+                <li>Thoát hẳn cả <strong>VALORANT &amp; Riot Client</strong> (ở System Tray) → chạy VASR bằng quyền <strong>Admin</strong> → bấm <code>UNLOCK zh_CN (RIOT YAML)</code>.</li>
+                <li>Mở Riot Client để tự tải gói <code>zh_CN</code> xong → đóng game → chọn <code>AGENT VOICE = zh_CN</code>, <code>TEXT = en_US</code> → bấm <code>2. APPLY SWAP</code>.</li>
+                <li>Muốn trả lại cấu hình Riot gốc: thoát Riot Client → bấm <code>RESTORE RIOT YAML</code>.</li>
+              </ol>
+              <div><strong>C. Xóa Logo VNG 18+ &amp; Bật Máu Cam:</strong></div>
+              <ol>
+                <li>Đóng hẳn VALORANT → bấm <code>REMOVE VNG LOGO + YELLOW BLOOD</code> (tool tự backup 4 file <code>VNGLogo-WindowsClient.*</code> trước khi xóa).</li>
+                <li>Muốn khôi phục lại logo VNG gốc: đóng game → bấm <code>RESTORE VNG LOGO</code>.</li>
+              </ol>
+            </div>
+          </details>
         </div>
       </section>
 
@@ -227,6 +325,73 @@
           <div class="btn-grid two">
             <button id="btn-check-rel" class="btn primary">CHECK UPDATE</button>
             <button id="btn-open-gh" class="btn">OPEN GITHUB</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Guide / HDSD Tab -->
+      <section id="tab-guide" class="tab-content">
+        <div class="card">
+          <div class="section-title">01 / AUTO STRETCH RES &amp; PHÍM TẮT</div>
+          <div class="guide-body" style="border-top:none; padding:2px 0 0;">
+            <ol>
+              <li>Chọn độ phân giải <code>MATCH STRETCH</code>, <code>LOBBY STRETCH</code>, <code>NATIVE DESKTOP</code> ở cột bên trái (tự lưu ngay).</li>
+              <li>Bật <code>Log Watcher</code> trong tab <code>TUNING</code> để VASR tự đổi res theo <code>ShooterGame.log</code>: Lobby → Match → tự trả Native khi thoát game.</li>
+              <li>Đổi phím tắt trong tab <code>TUNING</code>: <strong>click trực tiếp vào ô phím tắt</strong> rồi bấm tổ hợp phím muốn đặt (tự động lưu, bấm <code>ESC</code> để hủy, <code>RESET</code> để về mặc định).</li>
+              <li>Đóng cửa sổ sẽ thu gọn xuống <strong>System Tray</strong> (góc phải taskbar). Muốn thoát hẳn: chuột phải icon Tray → <code>Exit VASR</code>.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">02 / OVERLAYS &amp; MUSIC HUD</div>
+          <div class="guide-body" style="border-top:none; padding:2px 0 0;">
+            <ol>
+              <li>Nên để VALORANT ở chế độ <strong>Borderless Windowed</strong> (hoặc Windowed Fullscreen) để Overlay/OSD hiện mượt không chớp màn.</li>
+              <li><strong>Quick Overlay</strong> (mặc định <code>Ctrl+Shift+O</code>): đổi nhanh res &amp; điều khiển nhạc ngay trong game, bấm <code>ESC</code> để ẩn.</li>
+              <li><strong>Music HUD Overlay</strong> (<code>TUNING</code>): chế độ <code>In-Game Only</code> chỉ hiện khi vào trận thật (<code>INGAME</code>), tự ẩn ở Lobby &amp; Desktop. Nếu tắt <code>Log Watcher</code>, hãy dùng <code>Popup 5s</code> hoặc <code>Always On</code>.</li>
+              <li><strong>Full ytm-rs Overlay</strong> (mặc định <code>Ctrl+Shift+M</code>): bật/tắt cửa sổ <code>ytm-rs</code> nổi đè lên game.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">03 / VOICE SWAP, zh_CN &amp; XÓA LOGO VNG (OPT-IN)</div>
+          <div class="caution-box" style="margin-bottom:8px;">
+            <strong>[!] LƯU Ý:</strong> Mọi thao tác trong mục này đều yêu cầu <strong>đóng hẳn VALORANT</strong> trước khi bấm (riêng <code>zh_CN</code> phải thoát cả Riot Client và nên chạy VASR bằng <strong>Administrator</strong>). Thao tác trên thư mục <code>Paks</code> có rủi ro Vanguard — dùng tự chịu trách nhiệm.
+          </div>
+          <div class="guide-body" style="border-top:none; padding:2px 0 0;">
+            <div><strong>A. Voice JP / KR / 16 ngôn ngữ có lồng tiếng + Text EN:</strong></div>
+            <ol>
+              <li>Để game ở <code>en_US</code> → đóng game → tab <code>TUNING</code> → bấm <code>1. BACKUP TEXT</code>.</li>
+              <li>Mở Riot Client → đổi ngôn ngữ sang <code>ja_JP</code> / <code>ko_KR</code> (hoặc ngôn ngữ voice muốn dùng) → chờ tải xong → đóng game.</li>
+              <li>Chọn <code>TEXT = en_US</code>, <code>AGENT VOICE = ja_JP / ko_KR</code> → bấm <code>2. APPLY SWAP</code>.</li>
+              <li>Khi game ra patch lớn hoặc muốn trả gốc: đóng game → bấm <code>3. RESTORE TEXT</code>.</li>
+            </ol>
+            <div><strong>B. Voice Tiếng Trung Giản Thể (<code>zh_CN</code>) + Text EN:</strong></div>
+            <ol>
+              <li>Backup <code>en_US</code> trước như bước 1 ở mục A.</li>
+              <li>Thoát hẳn <strong>VALORANT &amp; Riot Client</strong> → bấm <code>UNLOCK zh_CN (RIOT YAML)</code>.</li>
+              <li>Mở Riot Client để tự tải gói <code>zh_CN</code> xong → đóng game → chọn <code>AGENT VOICE = zh_CN</code>, <code>TEXT = en_US</code> → bấm <code>2. APPLY SWAP</code>.</li>
+              <li>Trả YAML gốc: thoát Riot Client → bấm <code>RESTORE RIOT YAML</code>.</li>
+            </ol>
+            <div><strong>C. Xóa Logo VNG 18+ &amp; Bật Máu Cam:</strong></div>
+            <ol>
+              <li>Đóng VALORANT → bấm <code>REMOVE VNG LOGO + YELLOW BLOOD</code> (tự backup 4 file <code>VNGLogo-WindowsClient.*</code> trước khi xóa).</li>
+              <li>Trả lại logo VNG gốc bất cứ lúc nào bằng nút <code>RESTORE VNG LOGO</code>.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">04 / COLOR, CPU TUNING, INSTALOCK &amp; CLI</div>
+          <div class="guide-body" style="border-top:none; padding:2px 0 0;">
+            <ol>
+              <li><strong>COLOR:</strong> Kéo độ bão hòa màu <code>100%–200%</code> qua Windows Magnification API; bật <em>Chỉ bật khi VALORANT ở phía trước</em> để Alt-Tab tự trả màu gốc.</li>
+              <li><strong>TUNE GAME / MAX CLOCK:</strong> Chạy VASR bằng <strong>Administrator</strong> để đặt <code>HIGH</code> priority, tách Core 0 và bật Ultimate Performance Power Plan.</li>
+              <li><strong>INSTALOCK (Opt-in):</strong> Chọn Agent → đặt Delay (giây) → bấm <code>ARM INSTALOCK</code>.</li>
+              <li><strong>Lệnh nhanh ở tab <code>&gt;_ CLI</code>:</strong> <code>match</code>, <code>lobby</code>, <code>desktop</code>, <code>tune</code>, <code>power</code>, <code>update</code>, <code>sync</code>, <code>clear</code>, <code>help</code>.</li>
+            </ol>
           </div>
         </div>
       </section>

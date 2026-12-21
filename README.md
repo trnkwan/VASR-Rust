@@ -21,6 +21,22 @@
   > *Lưu ý:* Instalock dùng unofficial Riot Client API và tắt mặc định — hãy cân nhắc trước khi sử dụng.
 - **Media Controls:** Điều khiển nhạc trực tiếp (`Prev / Play-Pause / Next / Vol- / Mute / Vol+`) qua Win32 `SendInput` cho Spotify, YouTube Music, Chrome, Edge, Firefox...
 - **Game Patch & Release Updater (`UPDATE`):** Kiểm tra phiên bản live VALORANT, kiểm tra tương thích `ShooterGame.log`, đồng bộ Agent mới từ `Valorant-API`, và kiểm tra bản phát hành mới trên GitHub Releases.
+- **Voice / Text Swap & VNG Paks (`TUNING`, Opt-in):** Tách ngôn ngữ lồng tiếng Agent (16 ngôn ngữ có dubbing + mở khóa `zh_CN` qua `product_settings.yaml`) trong khi giữ text gốc (vd: `en_US`), và xóa/khôi phục 4 file `VNGLogo-WindowsClient.*` (xóa logo VNG 18+ / bật máu cam).
+  > *Cảnh báo:* Chạm trực tiếp vào thư mục `ShooterGame\Content\Paks` / Riot Metadata — có rủi ro Vanguard, tự cân nhắc trước khi dùng.
+
+### Hướng dẫn sử dụng nhanh
+1. **Đổi độ phân giải & phím tắt:** Chọn `MATCH / LOBBY / NATIVE` ở cột trái. Trong tab `TUNING`, click trực tiếp vào ô hotkey để ghi tổ hợp phím mới (tự động lưu, bấm `ESC` để hủy).
+2. **Music HUD Overlay (`TUNING`):** Chọn `In-Game Only` (chỉ hiện khi vào trận `INGAME`, tự ẩn ở Lobby), `Popup 5s` khi đổi bài, hoặc `Always On`.
+3. **Voice JP/KR/Khác + Text EN (`TUNING` → Voice/Text Swap):**
+   - Để game ở `en_US` → đóng VALORANT → bấm `1. BACKUP TEXT`.
+   - Đổi ngôn ngữ trong Riot Client sang `ja_JP` / `ko_KR` (hoặc ngôn ngữ voice muốn dùng) → chờ tải xong → đóng game.
+   - Chọn `TEXT = en_US`, `AGENT VOICE = ja_JP / ko_KR` → bấm `2. APPLY SWAP`. (Khôi phục bằng `3. RESTORE TEXT`.)
+4. **Voice Tiếng Trung (`zh_CN`) + Text EN:**
+   - Backup `en_US` trước như bước trên.
+   - Thoát hẳn **VALORANT & Riot Client** (ở System Tray) → chạy VASR bằng **Administrator** → bấm `UNLOCK zh_CN (RIOT YAML)`.
+   - Mở Riot Client để tải gói `zh_CN` xong → đóng game → chọn `AGENT VOICE = zh_CN`, `TEXT = en_US` → bấm `2. APPLY SWAP`. (Trả lại YAML gốc bằng `RESTORE RIOT YAML`.)
+5. **Xóa Logo VNG 18+ & bật máu cam:**
+   - Đóng hẳn VALORANT → bấm `REMOVE VNG LOGO + YELLOW BLOOD` (tự backup 4 file `VNGLogo-WindowsClient.*` trước khi xóa; khôi phục bất cứ lúc nào bằng `RESTORE VNG LOGO`).
 
 ### Cách biên dịch (Build từ source)
 Yêu cầu trên Windows: **Rust (`rustup`)** và **Visual Studio C++ Build Tools** *(không cần cài Node.js)*.

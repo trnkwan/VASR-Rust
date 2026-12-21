@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const AGENT_ITEM_TYPE: &str = "01bb38e1-da47-4e6a-9b3d-945fe4655707";
@@ -178,40 +178,52 @@ async fn connect_riot() -> Result<RiotSession, String> {
         .await
         .map_err(|_| "Token Riot không hợp lệ.".to_string())?;
 
-    let log_text = fs::read_to_string(valorant_log_path())
-        .map_err(|_| "Chưa tìm thấy ShooterGame.log.".to_string())?;
-    let host_re = Regex::new(r"https://(glz-(?:na|latam|br|eu|ap|kr)-1\.(na|pbe|eu|ap|kr)\.a\.pvp\.net)").unwrap();
-    let ver_re = Regex::new(r"CI server version:\s*(\S+)").unwrap();
+    let (glz_host, pd_region, client_version) = tokio::task::spawn_blocking(move || {
+        static HOST_RE: OnceLock<Regex> = OnceLock::new();
+        static VER_RE: OnceLock<Regex> = OnceLock::new();
+        let host_re = HOST_RE.get_or_init(|| {
+            Regex::new(r"https://(glz-(?:na|latam|br|eu|ap|kr)-1\.(na|pbe|eu|ap|kr)\.a\.pvp\.net)").unwrap()
+        });
+        let ver_re = VER_RE.get_or_init(|| Regex::new(r"CI server version:\s*(\S+)").unwrap());
 
-    let host_cap = host_re
-        .captures_iter(&log_text)
-        .last()
-        .ok_or("Chưa tìm thấy máy chủ GLZ trong log hiện tại.")?;
-    let ver_cap = ver_re
-        .captures_iter(&log_text)
-        .last()
-        .ok_or("Chưa tìm thấy CI server version trong log hiện tại.")?;
+        let log_text = fs::read_to_string(valorant_log_path())
+            .map_err(|_| "Chưa tìm thấy ShooterGame.log.".to_string())?;
+        let host_cap = host_re
+            .captures_iter(&log_text)
+            .last()
+            .ok_or_else(|| "Chưa tìm thấy máy chủ GLZ trong log hiện tại.".to_string())?;
+        let ver_cap = ver_re
+            .captures_iter(&log_text)
+            .last()
+            .ok_or_else(|| "Chưa tìm thấy CI server version trong log hiện tại.".to_string())?;
+        Ok::<_, String>((host_cap[1].to_string(), host_cap[2].to_string(), ver_cap[1].to_string()))
+    })
+    .await
+    .map_err(|e| format!("Log read task error: {e}"))??;
 
     Ok(RiotSession {
         subject: tok.subject,
-        glz: format!("https://{}", &host_cap[1]),
-        pd: format!("https://pd.{}.a.pvp.net", &host_cap[2]),
+        glz: format!("https://{glz_host}"),
+        pd: format!("https://pd.{pd_region}.a.pvp.net"),
         access_token: tok.access_token,
         entitlement: tok.token,
-        client_version: ver_cap[1].to_string(),
+        client_version,
         connected_at: Instant::now(),
     })
 }
 
 pub struct InstalockState {
-    pub stop_flag: Arc<AtomicBool>,
+    // 0 = stopped; non-zero = active generation ID so rapid stop->start cannot collide.
+    active_run: Arc<AtomicU64>,
+    next_run: AtomicU64,
     pub status: Arc<Mutex<InstalockStatus>>,
 }
 
 impl InstalockState {
     pub fn new() -> Self {
         Self {
-            stop_flag: Arc::new(AtomicBool::new(true)),
+            active_run: Arc::new(AtomicU64::new(0)),
+            next_run: AtomicU64::new(1),
             status: Arc::new(Mutex::new(InstalockStatus {
                 running: false,
                 agent_name: String::new(),
@@ -229,7 +241,7 @@ impl InstalockState {
     }
 
     pub fn stop(&self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
+        self.active_run.store(0, Ordering::SeqCst);
         let mut st = self.status.lock().unwrap();
         st.running = false;
         st.stage = "STANDBY".into();
@@ -241,10 +253,14 @@ impl InstalockState {
         if delay_seconds > 60 {
             return Err("Thời gian chờ phải từ 0 đến 60 giây.".into());
         }
-        if !self.stop_flag.load(Ordering::SeqCst) {
+        let my_run = self.next_run.fetch_add(1, Ordering::SeqCst);
+        if self
+            .active_run
+            .compare_exchange(0, my_run, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
             return Err("Instalock đang chạy rồi.".into());
         }
-        self.stop_flag.store(false, Ordering::SeqCst);
         {
             let mut st = self.status.lock().unwrap();
             st.running = true;
@@ -256,29 +272,41 @@ impl InstalockState {
             st.message = "Đang kết nối Riot Client...".into();
         }
 
-        let stop = self.stop_flag.clone();
+        let active_run = self.active_run.clone();
         let status = self.status.clone();
 
         tauri::async_runtime::spawn(async move {
             let platform_b64 = base64::engine::general_purpose::STANDARD.encode(
                 r#"{"platformType":"PC","platformOS":"Windows","platformOSVersion":"10.0.19042.1.256.64bit","platformChipset":"Unknown"}"#,
             );
-            let remote = reqwest::Client::builder()
+            let remote = match reqwest::Client::builder()
                 .no_proxy()
                 .timeout(Duration::from_secs(4))
                 .user_agent(format!("VASR/{APP_VERSION}"))
                 .build()
-                .unwrap();
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    if active_run.compare_exchange(my_run, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                        let mut st = status.lock().unwrap();
+                        st.running = false;
+                        st.stage = "STANDBY".into();
+                        st.countdown = "--".into();
+                        st.message = format!("HTTP client error: {e}");
+                    }
+                    return;
+                }
+            };
 
             let mut session: Option<RiotSession> = None;
             let mut attempted: HashSet<(String, String)> = HashSet::new();
 
-            while !stop.load(Ordering::SeqCst) {
+            while active_run.load(Ordering::SeqCst) == my_run {
                 if session.as_ref().map(|s| s.connected_at.elapsed() > Duration::from_secs(30)).unwrap_or(true) {
                     match connect_riot().await {
                         Ok(s) => session = Some(s),
                         Err(e) => {
-                            {
+                            if active_run.load(Ordering::SeqCst) == my_run {
                                 let mut st = status.lock().unwrap();
                                 st.stage = "ARMED".into();
                                 st.message = e;
@@ -288,7 +316,9 @@ impl InstalockState {
                         }
                     }
                 }
-                let s = session.clone().unwrap();
+                let Some(s) = session.clone() else {
+                    continue;
+                };
                 let req_get = |url: String| {
                     remote
                         .get(url)
@@ -311,7 +341,7 @@ impl InstalockState {
                 };
 
                 if sess_json.get("loopState").and_then(|v| v.as_str()) != Some("PREGAME") {
-                    {
+                    if active_run.load(Ordering::SeqCst) == my_run {
                         let mut st = status.lock().unwrap();
                         st.stage = "ARMED".into();
                         st.countdown = "--".into();
@@ -334,7 +364,7 @@ impl InstalockState {
 
                 // Delay countdown
                 for rem in (1..=delay_seconds).rev() {
-                    if stop.load(Ordering::SeqCst) {
+                    if active_run.load(Ordering::SeqCst) != my_run {
                         break;
                     }
                     {
@@ -345,7 +375,7 @@ impl InstalockState {
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-                if stop.load(Ordering::SeqCst) {
+                if active_run.load(Ordering::SeqCst) != my_run {
                     break;
                 }
 
@@ -363,10 +393,12 @@ impl InstalockState {
                     }
                 }
                 if !owned.contains(&agent_id.to_lowercase()) {
-                    let mut st = status.lock().unwrap();
-                    st.stage = "ARMED".into();
-                    st.countdown = "--".into();
-                    st.message = "Bỏ qua: chưa xác minh được quyền sở hữu agent này.".into();
+                    if active_run.load(Ordering::SeqCst) == my_run {
+                        let mut st = status.lock().unwrap();
+                        st.stage = "ARMED".into();
+                        st.countdown = "--".into();
+                        st.message = "Bỏ qua: chưa xác minh được quyền sở hữu agent này.".into();
+                    }
                     continue;
                 }
 
@@ -381,7 +413,7 @@ impl InstalockState {
                         .body("")
                 };
 
-                {
+                if active_run.load(Ordering::SeqCst) == my_run {
                     let mut st = status.lock().unwrap();
                     st.stage = "LOCKING".into();
                     st.countdown = "--".into();
@@ -396,7 +428,7 @@ impl InstalockState {
                     .map(|r| r.status().is_success())
                     .unwrap_or(false);
 
-                {
+                if active_run.load(Ordering::SeqCst) == my_run {
                     let mut st = status.lock().unwrap();
                     if lock_ok {
                         st.stage = "VERIFIED".into();
@@ -408,11 +440,13 @@ impl InstalockState {
                 }
             }
 
-            let mut st = status.lock().unwrap();
-            st.running = false;
-            st.stage = "STANDBY".into();
-            st.countdown = "--".into();
-            st.message = "OFF".into();
+            if active_run.compare_exchange(my_run, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                let mut st = status.lock().unwrap();
+                st.running = false;
+                st.stage = "STANDBY".into();
+                st.countdown = "--".into();
+                st.message = "OFF".into();
+            }
         });
 
         Ok(())

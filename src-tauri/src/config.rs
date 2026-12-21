@@ -13,12 +13,19 @@ pub struct VasrConfig {
     pub native_desktop: String,
     pub hotkey: String,
     pub overlay_hotkey: String,
+    pub ytm_hotkey: String,
     pub log_watcher: bool,
     pub cpu_power: bool,
     pub cpu_prio: bool,
     pub cpu_affinity: bool,
     pub auto_check_updates: bool,
     pub animations: bool,
+    pub music_overlay: bool,
+    pub music_corner: String,
+    pub music_mode: String,
+    pub valorant_paks_dir: String,
+    /// Auto-remembered from the running ytm-rs process; used to relaunch it on hotkey.
+    pub ytm_exe_path: String,
 }
 
 impl Default for VasrConfig {
@@ -29,12 +36,18 @@ impl Default for VasrConfig {
             native_desktop: "1920x1080".into(),
             hotkey: "F9".into(),
             overlay_hotkey: "Ctrl+Shift+O".into(),
+            ytm_hotkey: "Ctrl+Shift+M".into(),
             log_watcher: true,
             cpu_power: true,
             cpu_prio: true,
             cpu_affinity: true,
             auto_check_updates: true,
             animations: true,
+            music_overlay: true,
+            music_corner: "top-right".into(),
+            music_mode: "ingame".into(),
+            valorant_paks_dir: String::new(),
+            ytm_exe_path: String::new(),
         }
     }
 }
@@ -67,4 +80,24 @@ pub fn save_config(cfg: &VasrConfig) -> Result<(), String> {
     fs::write(&tmp, json).map_err(|e| format!("Write temp config failed: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("Atomic replace config failed: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_hotkeys_round_trip() {
+        let cfg = VasrConfig {
+            hotkey: "Ctrl+Alt+F9".into(),
+            overlay_hotkey: "Alt+O".into(),
+            ytm_hotkey: "Ctrl+Shift+Y".into(),
+            ..VasrConfig::default()
+        };
+        let json = serde_json::to_string(&cfg).unwrap();
+        let parsed: VasrConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.hotkey, "Ctrl+Alt+F9");
+        assert_eq!(parsed.overlay_hotkey, "Alt+O");
+        assert_eq!(parsed.ytm_hotkey, "Ctrl+Shift+Y");
+    }
 }

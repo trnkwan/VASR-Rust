@@ -3,36 +3,35 @@
 <head>
   <meta charset="UTF-8" />
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; border-radius: 0; }
     html, body {
       width: 100%; height: 100%;
       background: transparent;
       overflow: hidden;
-      font-family: Consolas, "Segoe UI", monospace;
+      font-family: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
       user-select: none;
     }
     .osd-card {
       width: 100%; height: 100%;
-      background: rgba(9, 11, 15, 0.90);
-      border: 1px solid rgba(0, 229, 255, 0.45);
-      border-left: 4px solid #10b981;
-      border-radius: 8px;
-      padding: 12px 16px;
-      display: flex; flex-direction: column; justify-content: center; gap: 4px;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
-      animation: slideIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      background: rgba(0, 0, 0, 0.94);
+      border: 1px solid #4a4a4a;
+      border-left: 4px solid #ffffff;
+      padding: 12px 14px;
+      display: flex; flex-direction: column; justify-content: center; gap: 6px;
+      animation: slideIn 140ms linear;
     }
     .osd-title {
-      font-size: 10px; font-weight: 700; letter-spacing: 1px;
-      color: #9ca3af;
+      font-size: 10px; font-weight: 700; letter-spacing: 1.5px;
+      color: #7a7a7a; text-transform: uppercase;
+      border-bottom: 1px dashed #262626; padding-bottom: 4px;
     }
     .osd-row {
       display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
     }
-    .osd-label { font-size: 12px; color: #e5e7eb; }
-    .osd-value { font-size: 20px; font-weight: 700; color: #10b981; }
+    .osd-label { font-size: 11px; color: #7a7a7a; letter-spacing: 1px; text-transform: uppercase; }
+    .osd-value { font-size: 20px; font-weight: 700; color: #ffffff; letter-spacing: 1px; }
     @keyframes slideIn {
-      from { opacity: 0; transform: translateX(26px); }
+      from { opacity: 0; transform: translateX(16px); }
       to { opacity: 1; transform: translateX(0); }
     }
   </style>
@@ -54,11 +53,11 @@
       document.getElementById("label").textContent = p.label;
       const val = document.getElementById("value");
       val.textContent = p.value;
-      val.style.color = p.color;
-      card.style.borderLeftColor = p.color;
+      val.style.color = p.color || "#ffffff";
+      card.style.borderLeftColor = p.color || "#ffffff";
       card.style.animation = "none";
       void card.offsetWidth;
-      card.style.animation = "slideIn 220ms cubic-bezier(0.22, 1, 0.36, 1)";
+      card.style.animation = "slideIn 140ms linear";
     });
   </script>
 </body>

@@ -8,7 +8,7 @@ use std::ffi::c_int;
 #[cfg(windows)]
 use windows::core::s;
 #[cfg(windows)]
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{FreeLibrary, HMODULE};
 #[cfg(windows)]
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 #[cfg(windows)]
@@ -28,12 +28,12 @@ pub fn saturation_matrix(percent: u32) -> ColorMatrix {
     let factor = (percent as f32 / 100.0).clamp(1.0, 2.0);
     let weights = [0.2126_f32, 0.7152_f32, 0.0722_f32];
     let mut m = [[0.0_f32; 5]; 5];
-    for i in 0..5 {
-        m[i][i] = 1.0;
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = 1.0;
     }
-    for row in 0..3 {
-        for col in 0..3 {
-            m[row][col] = (1.0 - factor) * weights[row] + if row == col { factor } else { 0.0 };
+    for (row, &w) in weights.iter().enumerate() {
+        for (col, cell) in m[row].iter_mut().enumerate().take(3) {
+            *cell = (1.0 - factor) * w + if row == col { factor } else { 0.0 };
         }
     }
     m
@@ -105,10 +105,13 @@ impl DesktopColorEngine {
         unsafe {
             let hmod = LoadLibraryA(s!("Magnification.dll"))
                 .map_err(|e| format!("Không nạp được Magnification.dll: {e}"))?;
-            let init_ptr = GetProcAddress(hmod, s!("MagInitialize"))
-                .ok_or_else(|| "Thiếu MagInitialize trong Magnification.dll".to_string())?;
+            let Some(init_ptr) = GetProcAddress(hmod, s!("MagInitialize")) else {
+                let _ = FreeLibrary(hmod);
+                return Err("Thiếu MagInitialize trong Magnification.dll".to_string());
+            };
             let init_fn: FnMagInit = std::mem::transmute(init_ptr);
             if init_fn() == 0 {
+                let _ = FreeLibrary(hmod);
                 return Err("Windows từ chối khởi tạo Magnification API.".into());
             }
             self.module = Some(hmod);
@@ -288,7 +291,92 @@ pub fn is_valorant_foreground(valorant_pid: Option<u32>) -> bool {
     }
 }
 
+#[cfg(windows)]
+pub fn is_game_foreground(valorant_pid: Option<u32>) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetSystemMetrics, GetWindowRect, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut fg_pid));
+        if fg_pid == 0 || fg_pid == std::process::id() {
+            return false;
+        }
+        if let Some(vpid) = valorant_pid {
+            if fg_pid == vpid {
+                return true;
+            }
+        }
+        // Ignore Windows desktop / taskbar shell windows
+        let mut class_buf = [0u16; 64];
+        let len = GetClassNameW(hwnd, &mut class_buf) as usize;
+        let class_name = String::from_utf16_lossy(&class_buf[..len]);
+        if matches!(
+            class_name.as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return false;
+        }
+
+        // Check if foreground window covers the full screen (Borderless/Fullscreen game)
+        let mut rect = RECT::default();
+        if GetWindowRect(hwnd, &mut rect).is_err() {
+            return false;
+        }
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        if w < sw || h < sh {
+            return false;
+        }
+
+        // Exclude common maximized/fullscreen non-game desktop apps
+        let mut sys = sysinfo::System::new();
+        let pid = sysinfo::Pid::from_u32(fg_pid);
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        if let Some(proc_) = sys.process(pid) {
+            let name = proc_.name().to_string_lossy().to_lowercase();
+            let non_games = [
+                "explorer.exe",
+                "chrome.exe",
+                "msedge.exe",
+                "firefox.exe",
+                "brave.exe",
+                "opera.exe",
+                "floorp.exe",
+                "discord.exe",
+                "code.exe",
+                "antigravity.exe",
+                "ytm-rs.exe",
+                "spotify.exe",
+                "windowsterminal.exe",
+                "powershell.exe",
+                "cmd.exe",
+                "applicationframehost.exe",
+                "vasr-driver.exe",
+                "vasr_driver.exe",
+            ];
+            if non_games.iter().any(|&n| name == n) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[cfg(not(windows))]
 pub fn is_valorant_foreground(_valorant_pid: Option<u32>) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn is_game_foreground(_valorant_pid: Option<u32>) -> bool {
     false
 }

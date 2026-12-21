@@ -62,6 +62,12 @@ fn parse_unreal_utc(line: &str) -> Option<u64> {
     Some(dt.and_utc().timestamp().max(0) as u64)
 }
 
+enum LineMatch {
+    State(GameState),
+    OlderThanStart,
+    Ignore,
+}
+
 /// Reads ShooterGame.log backwards in 256KB chunks to detect the latest game state.
 pub fn read_valorant_state_from_log(started_at: u64) -> Option<GameState> {
     let path = valorant_log_path();
@@ -82,39 +88,63 @@ pub fn read_valorant_state_from_log(started_at: u64) -> Option<GameState> {
         carry = parts.first().copied().unwrap_or_default().to_vec();
 
         for raw in parts.drain(1..).rev() {
-            if let Some(state) = classify_line(raw, started_at) {
-                return Some(state);
+            match classify_line(raw, started_at) {
+                LineMatch::State(state) => return Some(state),
+                LineMatch::OlderThanStart => return None,
+                LineMatch::Ignore => {}
             }
         }
     }
-    classify_line(&carry, started_at)
+    match classify_line(&carry, started_at) {
+        LineMatch::State(state) => Some(state),
+        _ => None,
+    }
 }
 
-fn classify_line(raw: &[u8], started_at: u64) -> Option<GameState> {
+fn classify_line(raw: &[u8], started_at: u64) -> LineMatch {
     let line = String::from_utf8_lossy(raw);
+    if started_at > 0 {
+        if let Some(event_ts) = parse_unreal_utc(&line) {
+            // Allow 5s tolerance for process start_time vs Unreal log timestamp rounding.
+            if event_ts < started_at.saturating_sub(5) {
+                return LineMatch::OlderThanStart;
+            }
+        }
+    }
     if !line.contains("Loopstate changed from")
         && !line.contains("PlayerCameraReady: TRUE")
         && !line.contains("Gameplay started at local time")
     {
-        return None;
+        return LineMatch::Ignore;
     }
-    if started_at > 0 {
-        let event_ts = parse_unreal_utc(&line)?;
-        if event_ts < started_at {
-            return None;
-        }
+    if started_at > 0 && parse_unreal_utc(&line).is_none() {
+        return LineMatch::Ignore;
     }
     if line.contains("Loopstate changed from") && line.contains("to MENUS") {
-        return Some(GameState::Menus);
+        return LineMatch::State(GameState::Menus);
     }
     if line.contains("Loopstate changed from") && line.contains("to PREGAME") {
-        return Some(GameState::Pregame);
+        return LineMatch::State(GameState::Pregame);
     }
     if line.contains("PlayerCameraReady: TRUE") || line.contains("Gameplay started at local time") {
-        return Some(GameState::InGame);
+        return LineMatch::State(GameState::InGame);
     }
     if line.contains("Loopstate changed from") && line.contains("to INGAME") {
-        return Some(GameState::Loading);
+        return LineMatch::State(GameState::Loading);
     }
-    None
+    LineMatch::Ignore
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_respects_cutoff_and_stops_early() {
+        let old = b"[2025.01.01-10.00.00:000][  1]LogShooter: Loopstate changed from PREGAME to INGAME";
+        let ts = parse_unreal_utc(std::str::from_utf8(old).unwrap()).unwrap();
+        assert!(matches!(classify_line(old, ts + 10), LineMatch::OlderThanStart));
+        assert!(matches!(classify_line(old, ts + 2), LineMatch::State(GameState::Loading)));
+        assert!(matches!(classify_line(old, 0), LineMatch::State(GameState::Loading)));
+    }
 }
