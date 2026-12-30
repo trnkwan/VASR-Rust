@@ -6,9 +6,11 @@ use serde::Serialize;
 #[cfg(windows)]
 use std::ffi::c_int;
 #[cfg(windows)]
+use std::sync::mpsc::{self, Sender};
+#[cfg(windows)]
 use windows::core::s;
 #[cfg(windows)]
-use windows::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows::Win32::Foundation::FreeLibrary;
 #[cfg(windows)]
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 #[cfg(windows)]
@@ -69,28 +71,118 @@ type FnMagInit = unsafe extern "system" fn() -> c_int;
 #[cfg(windows)]
 type FnMagMatrix = unsafe extern "system" fn(*mut ColorMatrix) -> c_int;
 
+#[cfg(windows)]
+enum MagReq {
+    Read(Sender<Result<ColorMatrix, String>>),
+    Write(ColorMatrix, Sender<Result<(), String>>),
+    Shutdown(Sender<()>),
+}
+
+// Magnification API is thread-affine: all Mag* calls must run on the thread that called MagInitialize.
+#[cfg(windows)]
+fn spawn_mag_worker() -> Result<Sender<MagReq>, String> {
+    let (req_tx, req_rx) = mpsc::channel::<MagReq>();
+    let (init_tx, init_rx) = mpsc::channel::<Result<(), String>>();
+
+    std::thread::Builder::new()
+        .name("vasr-mag-color".into())
+        .spawn(move || unsafe {
+            let hmod = match LoadLibraryA(s!("Magnification.dll")) {
+                Ok(h) => h,
+                Err(e) => {
+                    let _ = init_tx.send(Err(format!("Không nạp được Magnification.dll: {e}")));
+                    return;
+                }
+            };
+            let Some(init_ptr) = GetProcAddress(hmod, s!("MagInitialize")) else {
+                let _ = FreeLibrary(hmod);
+                let _ = init_tx.send(Err("Thiếu MagInitialize trong Magnification.dll".into()));
+                return;
+            };
+            let Some(get_ptr) = GetProcAddress(hmod, s!("MagGetFullscreenColorEffect")) else {
+                let _ = FreeLibrary(hmod);
+                let _ = init_tx.send(Err("Thiếu MagGetFullscreenColorEffect".into()));
+                return;
+            };
+            let Some(set_ptr) = GetProcAddress(hmod, s!("MagSetFullscreenColorEffect")) else {
+                let _ = FreeLibrary(hmod);
+                let _ = init_tx.send(Err("Thiếu MagSetFullscreenColorEffect".into()));
+                return;
+            };
+            let init_fn: FnMagInit = std::mem::transmute(init_ptr);
+            let get_fn: FnMagMatrix = std::mem::transmute(get_ptr);
+            let set_fn: FnMagMatrix = std::mem::transmute(set_ptr);
+            let uninit_fn: Option<FnMagInit> = GetProcAddress(hmod, s!("MagUninitialize"))
+                .map(|p| std::mem::transmute(p));
+
+            if init_fn() == 0 {
+                let _ = FreeLibrary(hmod);
+                let _ = init_tx.send(Err("Windows từ chối khởi tạo Magnification API.".into()));
+                return;
+            }
+            let _ = init_tx.send(Ok(()));
+
+            while let Ok(req) = req_rx.recv() {
+                match req {
+                    MagReq::Read(reply) => {
+                        let mut m = [[0.0_f32; 5]; 5];
+                        let res = if get_fn(&mut m) == 0 {
+                            Err("Không đọc được màu màn hình hiện tại.".into())
+                        } else {
+                            Ok(m)
+                        };
+                        let _ = reply.send(res);
+                    }
+                    MagReq::Write(mut m, reply) => {
+                        let res = if set_fn(&mut m) == 0 {
+                            Err("Windows từ chối áp dụng Desktop Saturation.".into())
+                        } else {
+                            Ok(())
+                        };
+                        let _ = reply.send(res);
+                    }
+                    MagReq::Shutdown(reply) => {
+                        if let Some(f) = uninit_fn {
+                            let _ = f();
+                        }
+                        let _ = FreeLibrary(hmod);
+                        let _ = reply.send(());
+                        return;
+                    }
+                }
+            }
+            if let Some(f) = uninit_fn {
+                let _ = f();
+            }
+            let _ = FreeLibrary(hmod);
+        })
+        .map_err(|e| format!("Không tạo được luồng Magnification: {e}"))?;
+
+    init_rx
+        .recv()
+        .map_err(|_| "Luồng Magnification bị đóng đột ngột.".to_string())??;
+    Ok(req_tx)
+}
+
 pub struct DesktopColorEngine {
     #[cfg(windows)]
-    module: Option<HMODULE>,
-    initialized: bool,
+    worker: Option<Sender<MagReq>>,
     original: Option<ColorMatrix>,
     last_applied: Option<ColorMatrix>,
+    last_tick_error: Option<String>,
     pub target_percent: u32,
     pub focus_only: bool,
     pub active: bool,
 }
 
-// HMODULE is only accessed behind a Mutex.
-unsafe impl Send for DesktopColorEngine {}
-
 impl DesktopColorEngine {
     pub fn new() -> Self {
         Self {
             #[cfg(windows)]
-            module: None,
-            initialized: false,
+            worker: None,
             original: None,
             last_applied: None,
+            last_tick_error: None,
             target_percent: 100,
             focus_only: true,
             active: false,
@@ -99,55 +191,32 @@ impl DesktopColorEngine {
 
     #[cfg(windows)]
     fn ensure_init(&mut self) -> Result<(), String> {
-        if self.initialized {
-            return Ok(());
+        if self.worker.is_none() {
+            self.worker = Some(spawn_mag_worker()?);
         }
-        unsafe {
-            let hmod = LoadLibraryA(s!("Magnification.dll"))
-                .map_err(|e| format!("Không nạp được Magnification.dll: {e}"))?;
-            let Some(init_ptr) = GetProcAddress(hmod, s!("MagInitialize")) else {
-                let _ = FreeLibrary(hmod);
-                return Err("Thiếu MagInitialize trong Magnification.dll".to_string());
-            };
-            let init_fn: FnMagInit = std::mem::transmute(init_ptr);
-            if init_fn() == 0 {
-                let _ = FreeLibrary(hmod);
-                return Err("Windows từ chối khởi tạo Magnification API.".into());
-            }
-            self.module = Some(hmod);
-            self.initialized = true;
-            Ok(())
-        }
+        Ok(())
     }
 
     #[cfg(windows)]
     fn read_matrix(&self) -> Result<ColorMatrix, String> {
-        let hmod = self.module.ok_or_else(|| "Magnification chưa khởi tạo.".to_string())?;
-        unsafe {
-            let ptr = GetProcAddress(hmod, s!("MagGetFullscreenColorEffect"))
-                .ok_or_else(|| "Thiếu MagGetFullscreenColorEffect".to_string())?;
-            let get_fn: FnMagMatrix = std::mem::transmute(ptr);
-            let mut m = [[0.0_f32; 5]; 5];
-            if get_fn(&mut m) == 0 {
-                return Err("Không đọc được màu màn hình hiện tại.".into());
-            }
-            Ok(m)
-        }
+        let tx = self.worker.as_ref().ok_or_else(|| "Magnification chưa khởi tạo.".to_string())?;
+        let (reply_tx, reply_rx) = mpsc::channel();
+        tx.send(MagReq::Read(reply_tx))
+            .map_err(|_| "Luồng Magnification không phản hồi.".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Luồng Magnification không trả kết quả.".to_string())?
     }
 
     #[cfg(windows)]
     fn write_matrix(&self, m: &ColorMatrix) -> Result<(), String> {
-        let hmod = self.module.ok_or_else(|| "Magnification chưa khởi tạo.".to_string())?;
-        unsafe {
-            let ptr = GetProcAddress(hmod, s!("MagSetFullscreenColorEffect"))
-                .ok_or_else(|| "Thiếu MagSetFullscreenColorEffect".to_string())?;
-            let set_fn: FnMagMatrix = std::mem::transmute(ptr);
-            let mut copy = *m;
-            if set_fn(&mut copy) == 0 {
-                return Err("Windows từ chối áp dụng Desktop Saturation.".into());
-            }
-            Ok(())
-        }
+        let tx = self.worker.as_ref().ok_or_else(|| "Magnification chưa khởi tạo.".to_string())?;
+        let (reply_tx, reply_rx) = mpsc::channel();
+        tx.send(MagReq::Write(*m, reply_tx))
+            .map_err(|_| "Luồng Magnification không phản hồi.".to_string())?;
+        reply_rx
+            .recv()
+            .map_err(|_| "Luồng Magnification không trả kết quả.".to_string())?
     }
 
     #[cfg(windows)]
@@ -197,16 +266,11 @@ impl DesktopColorEngine {
     #[cfg(windows)]
     pub fn close(&mut self) {
         let _ = self.restore_now();
-        if self.initialized {
-            if let Some(hmod) = self.module {
-                unsafe {
-                    if let Some(ptr) = GetProcAddress(hmod, s!("MagUninitialize")) {
-                        let uninit_fn: FnMagInit = std::mem::transmute(ptr);
-                        let _ = uninit_fn();
-                    }
-                }
+        if let Some(tx) = self.worker.take() {
+            let (reply_tx, reply_rx) = mpsc::channel();
+            if tx.send(MagReq::Shutdown(reply_tx)).is_ok() {
+                let _ = reply_rx.recv_timeout(std::time::Duration::from_secs(2));
             }
-            self.initialized = false;
         }
     }
 
@@ -250,18 +314,26 @@ impl DesktopColorEngine {
             return None;
         }
         let focused = is_valorant_foreground(valorant_pid);
-        if focused && !self.active {
-            match self.apply_now(self.target_percent) {
-                Ok(m) => Some(m),
-                Err(e) => Some(format!("[-] COLOR: {e}")),
-            }
+        let res = if focused && !self.active {
+            self.apply_now(self.target_percent)
         } else if !focused && self.active {
-            match self.restore_now() {
-                Ok(m) => Some(m),
-                Err(e) => Some(format!("[-] COLOR: {e}")),
-            }
+            self.restore_now()
         } else {
-            None
+            return None;
+        };
+        match res {
+            Ok(m) => {
+                self.last_tick_error = None;
+                Some(m)
+            }
+            Err(e) => {
+                if self.last_tick_error.as_deref() == Some(e.as_str()) {
+                    None
+                } else {
+                    self.last_tick_error = Some(e.clone());
+                    Some(format!("[-] COLOR: {e}"))
+                }
+            }
         }
     }
 
@@ -379,4 +451,17 @@ pub fn is_valorant_foreground(_valorant_pid: Option<u32>) -> bool {
 #[cfg(not(windows))]
 pub fn is_game_foreground(_valorant_pid: Option<u32>) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saturation_100_is_identity_and_preserves_original() {
+        let id = saturation_matrix(100);
+        let sat = saturation_matrix(175);
+        assert!(matrices_equal(&multiply(&id, &sat), &sat));
+        assert!(!matrices_equal(&id, &sat));
+    }
 }

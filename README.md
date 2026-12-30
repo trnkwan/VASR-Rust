@@ -8,6 +8,12 @@
 
 ## Tiếng Việt
 
+> [!IMPORTANT]
+> **Lưu ý về True Stretch & phần cứng hỗ trợ:**
+> - **NVIDIA + PC (máy bàn):** Đã xác nhận hoạt động ổn định. Tạo độ phân giải custom trong **NVIDIA Control Panel** và bật **Full-screen** ở mục *Adjust desktop size and position*.
+> - **Laptop:** Màn hình tích hợp thường chạy qua iGPU nên không hiện mục tạo Custom Resolution / Scaling trên NVIDIA Control Panel. Khuyến nghị **xuất ra màn hình rời** (hoặc bật MUX Switch / dGPU-only nếu máy hỗ trợ) để dùng True Stretch.
+> - **Card AMD *(chưa test thực tế)*:** Về lý thuyết vẫn hoạt động vì VASR chỉ đổi độ phân giải Windows qua Win32 API. Bạn có thể tạo res trong **AMD Software: Adrenalin Edition** (`Settings → Display → Custom Resolutions`), hoặc dùng **CRU (Custom Resolution Utility)** rồi chạy `restart64.exe` nếu Adrenalin không cho tạo; sau đó bật **GPU Scaling = ON** và **Scaling Mode = Full Panel** để không bị viền đen.
+
 ### Tính năng chính
 - **Auto Stretch Res & Log Watcher:** Tự động đổi độ phân giải màn hình qua Win32 API (`ChangeDisplaySettingsExW`) giữa **Match Stretch**, **Lobby Stretch** và **Native Desktop** dựa trên `ShooterGame.log` (`MENUS`, `PREGAME`, `LOADING`, `INGAME`), tự khôi phục độ phân giải gốc khi thoát VALORANT.
 - **Phím tắt toàn cục & System Tray:**
@@ -52,6 +58,12 @@ File thực thi sau khi build nằm tại `src-tauri\target\release\vasr-driver.
 ---
 
 ## English
+
+> [!IMPORTANT]
+> **True Stretch & Hardware Compatibility Notes:**
+> - **NVIDIA + Desktop PC:** Confirmed working. Create your custom resolution in **NVIDIA Control Panel** and set scaling to **Full-screen** under *Adjust desktop size and position*.
+> - **Laptops:** Built-in displays usually route through the iGPU, which hides Display / Custom Resolution options in NVIDIA Control Panel. Using an **external monitor** (or enabling a MUX switch / dGPU-only mode if available) is recommended for True Stretch.
+> - **AMD GPUs *(untested)*:** Should work in theory since VASR switches Windows display modes via Win32 API. Create the custom resolution in **AMD Software: Adrenalin Edition** (`Settings → Display → Custom Resolutions`), or use **CRU (Custom Resolution Utility)** + `restart64.exe` if Adrenalin blocks it, then enable **GPU Scaling = ON** and **Scaling Mode = Full Panel** to avoid black bars.
 
 ### Features
 - **Auto Stretch Res & Log Watcher:** Native Win32 display switching (`ChangeDisplaySettingsExW`) across **Match Stretch**, **Lobby Stretch**, and **Native Desktop** driven by `ShooterGame.log`, automatically restoring native resolution when VALORANT exits.

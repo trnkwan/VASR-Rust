@@ -8,39 +8,64 @@
       width: 100%; height: 100%;
       background: transparent;
       overflow: hidden;
-      font-family: "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+      font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
       user-select: none;
     }
     .osd-card {
       width: 100%; height: 100%;
-      background: rgba(0, 0, 0, 0.94);
-      border: 1px solid #4a4a4a;
-      border-left: 4px solid #ffffff;
-      padding: 12px 14px;
-      display: flex; flex-direction: column; justify-content: center; gap: 6px;
-      animation: slideIn 140ms linear;
+      background: rgba(0, 0, 0, 0.96);
+      border: 1px solid #ffffff;
+      padding: 11px 14px;
+      display: flex; flex-direction: column; justify-content: center; gap: 8px;
+      animation: slideIn 120ms linear;
+    }
+    .osd-head {
+      display: flex; align-items: center; gap: 6px;
+      border-bottom: 1px solid #262626;
+      padding-bottom: 6px;
+    }
+    .osd-dot {
+      font-size: 9px; line-height: 1;
+      color: #22c55e; flex-shrink: 0;
     }
     .osd-title {
-      font-size: 10px; font-weight: 700; letter-spacing: 1.5px;
-      color: #7a7a7a; text-transform: uppercase;
-      border-bottom: 1px dashed #262626; padding-bottom: 4px;
+      font-size: 10px; font-weight: 700; letter-spacing: 1.4px;
+      color: #999999; text-transform: uppercase;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .osd-row {
-      display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
+      display: flex; align-items: baseline; gap: 8px;
     }
-    .osd-label { font-size: 11px; color: #7a7a7a; letter-spacing: 1px; text-transform: uppercase; }
-    .osd-value { font-size: 20px; font-weight: 700; color: #ffffff; letter-spacing: 1px; }
+    .osd-label {
+      font-size: 11px; color: #999999; letter-spacing: 1px;
+      text-transform: uppercase; white-space: nowrap; flex-shrink: 0;
+    }
+    .osd-dots {
+      flex: 1; min-width: 12px;
+      border-bottom: 1px dotted #444444;
+      transform: translateY(-3px);
+    }
+    .osd-value {
+      font-size: 19px; font-weight: 700; color: #ffffff;
+      letter-spacing: 0.5px; line-height: 1.1;
+      white-space: nowrap; flex-shrink: 0;
+    }
     @keyframes slideIn {
-      from { opacity: 0; transform: translateX(16px); }
+      from { opacity: 0; transform: translateX(12px); }
       to { opacity: 1; transform: translateX(0); }
     }
   </style>
 </head>
 <body>
   <div id="card" class="osd-card">
-    <div id="title" class="osd-title">VASR // OSD</div>
+    <div class="osd-head">
+      <span id="dot" class="osd-dot">◆</span>
+      <span id="title" class="osd-title">VASR // OSD</span>
+    </div>
     <div class="osd-row">
       <span id="label" class="osd-label">RESOLUTION</span>
+      <span class="osd-dots" aria-hidden="true"></span>
       <span id="value" class="osd-value">1920x1080</span>
     </div>
   </div>
@@ -51,13 +76,13 @@
       const card = document.getElementById("card");
       document.getElementById("title").textContent = p.title;
       document.getElementById("label").textContent = p.label;
+      document.getElementById("dot").style.color = p.color || "#22c55e";
       const val = document.getElementById("value");
       val.textContent = p.value;
       val.style.color = p.color || "#ffffff";
-      card.style.borderLeftColor = p.color || "#ffffff";
       card.style.animation = "none";
       void card.offsetWidth;
-      card.style.animation = "slideIn 140ms linear";
+      card.style.animation = "slideIn 120ms linear";
     });
   </script>
 </body>

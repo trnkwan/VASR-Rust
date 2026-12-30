@@ -486,17 +486,23 @@ fn remove_vng_in_dir(paks: &Path, backup_dir: &Path) -> Result<usize, String> {
     if files.is_empty() {
         return Err("Không thấy file VNGLogo-WindowsClient.* trong thư mục Paks (đã xóa hoặc bản quốc tế).".into());
     }
-    if backup_dir.exists() {
-        let _ = fs::remove_dir_all(backup_dir);
-    }
     fs::create_dir_all(backup_dir).map_err(|e| format!("Không tạo được thư mục backup VNGLogo: {e}"))?;
-    // Copy all files to backup first; only delete from Paks after every backup succeeds.
+    // Copy all present files to backup first without wiping prior backups.
     for (ext, src) in &files {
         let dst = backup_dir.join(format!("VNGLogo-WindowsClient.{ext}"));
         fs::copy(src, &dst).map_err(|e| format!("Lỗi backup VNGLogo.{ext}: {e}"))?;
     }
+    let mut removed: Vec<(&str, &PathBuf)> = Vec::with_capacity(files.len());
     for (ext, src) in &files {
-        fs::remove_file(src).map_err(|e| format!("Lỗi xóa VNGLogo.{ext}: {e}"))?;
+        if let Err(e) = fs::remove_file(src) {
+            // Roll back any files deleted earlier in this attempt so Paks is never half-deleted.
+            for (r_ext, r_dst) in removed {
+                let bak_src = backup_dir.join(format!("VNGLogo-WindowsClient.{r_ext}"));
+                let _ = fs::copy(&bak_src, r_dst);
+            }
+            return Err(format!("Lỗi xóa VNGLogo.{ext}: {e}"));
+        }
+        removed.push((ext.as_str(), src));
     }
     Ok(files.len())
 }
@@ -514,11 +520,21 @@ fn restore_vng_in_dir(paks: &Path, backup_dir: &Path) -> Result<usize, String> {
 }
 
 pub fn remove_vng_logo(configured_paks: &str) -> Result<VoiceSwapStatus, String> {
-    ensure_valorant_closed()?;
+    // Allow clicking right after Riot Client's Play button (before UE5 mounts VNGLogo).
     let paks = resolve_paks_dir(configured_paks)
         .ok_or_else(|| "Không tìm thấy thư mục VALORANT Paks.".to_string())?;
     remove_vng_in_dir(&paks, &vng_backup_dir())?;
     Ok(get_status(configured_paks))
+}
+
+pub fn remove_vng_logo_if_present(configured_paks: &str) -> Result<usize, String> {
+    let Some(paks) = resolve_paks_dir(configured_paks) else {
+        return Ok(0);
+    };
+    if collect_prefix_files(&paks, "VNGLogo-WindowsClient").is_empty() {
+        return Ok(0);
+    }
+    remove_vng_in_dir(&paks, &vng_backup_dir())
 }
 
 pub fn restore_vng_logo(configured_paks: &str) -> Result<VoiceSwapStatus, String> {
@@ -529,6 +545,47 @@ pub fn restore_vng_logo(configured_paks: &str) -> Result<VoiceSwapStatus, String
     Ok(get_status(configured_paks))
 }
 
+pub fn restore_vng_logo_if_backed_up(configured_paks: &str) -> Result<usize, String> {
+    let Some(paks) = resolve_paks_dir(configured_paks) else {
+        return Ok(0);
+    };
+    let backup = collect_prefix_files(&vng_backup_dir(), "VNGLogo-WindowsClient");
+    if backup.is_empty() {
+        return Ok(0);
+    }
+    let present = collect_prefix_files(&paks, "VNGLogo-WindowsClient");
+    if present.len() >= backup.len() {
+        return Ok(0);
+    }
+    restore_vng_in_dir(&paks, &vng_backup_dir())
+}
+
+pub fn detect_riot_vng_processes(sys: &System) -> (bool, bool, bool) {
+    let mut riot_ux = false;
+    let mut riot_services = false;
+    let mut val_any = false;
+    for p in sys.processes().values() {
+        let name = p.name().to_string_lossy().to_ascii_lowercase();
+        match name.as_str() {
+            "riotclientux.exe" => riot_ux = true,
+            "riotclientservices.exe" => riot_services = true,
+            "valorant.exe" | "valorant-win64-shipping.exe" => val_any = true,
+            _ => {}
+        }
+    }
+    (riot_ux, riot_services, val_any)
+}
+
+pub fn should_trigger_vng_remove(
+    saw_riot_ux: bool,
+    riot_ux: bool,
+    riot_services: bool,
+    prev_val_any: bool,
+    val_any: bool,
+) -> bool {
+    (!prev_val_any && val_any) || (saw_riot_ux && !riot_ux && riot_services)
+}
+
 fn set_readonly(path: &Path, readonly: bool) -> Result<(), String> {
     let mut perms = fs::metadata(path)
         .map_err(|e| format!("Không đọc được thuộc tính file: {e}"))?
@@ -537,12 +594,45 @@ fn set_readonly(path: &Path, readonly: bool) -> Result<(), String> {
     fs::set_permissions(path, perms).map_err(|e| format!("Không đổi được thuộc tính Read-only: {e}"))
 }
 
+#[cfg(windows)]
+fn set_write_deny_acl(path: &Path, deny: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // *S-1-1-0 = Everyone (Users, Administrators, current user); *S-1-5-18 = SYSTEM.
+    // Use (WD,AD,WEA,WA) instead of (W): shorthand (W) also denies SYNCHRONIZE and blocks reads.
+    let mut cmd = Command::new("icacls");
+    cmd.arg(path).creation_flags(CREATE_NO_WINDOW);
+    if deny {
+        cmd.args(["/deny", "*S-1-1-0:(WD,AD,WEA,WA)", "*S-1-5-18:(WD,AD,WEA,WA)"]);
+    } else {
+        cmd.args(["/remove:d", "*S-1-1-0", "*S-1-5-18"]);
+    }
+    let out = cmd.output().map_err(|e| format!("Không chạy được icacls: {e}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let detail = if !stderr.trim().is_empty() { stderr.trim() } else { stdout.trim() };
+        Err(format!("icacls thất bại (hãy chạy VASR bằng Admin): {detail}"))
+    }
+}
+
+#[cfg(not(windows))]
+fn set_write_deny_acl(_path: &Path, _deny: bool) -> Result<(), String> {
+    Ok(())
+}
+
 pub fn unlock_zh_cn(configured_paks: &str) -> Result<VoiceSwapStatus, String> {
     ensure_riot_closed()?;
     let yaml_path = product_settings_path();
     if !yaml_path.is_file() {
         return Err("Không tìm thấy C:\\ProgramData\\Riot Games\\Metadata\\valorant.live\\valorant.live.product_settings.yaml.".into());
     }
+    // Clear any prior Deny ACL before reading (fixes files locked with old (W) mask).
+    let _ = set_write_deny_acl(&yaml_path, false);
     let content = fs::read_to_string(&yaml_path)
         .map_err(|e| format!("Không đọc được product_settings.yaml: {e}"))?;
 
@@ -557,6 +647,7 @@ pub fn unlock_zh_cn(configured_paks: &str) -> Result<VoiceSwapStatus, String> {
     fs::write(&yaml_path, patched)
         .map_err(|e| format!("Không ghi được product_settings.yaml (hãy chạy VASR bằng Admin): {e}"))?;
     set_readonly(&yaml_path, true)?;
+    set_write_deny_acl(&yaml_path, true)?;
     Ok(get_status(configured_paks))
 }
 
@@ -569,6 +660,7 @@ pub fn restore_product_settings(configured_paks: &str) -> Result<VoiceSwapStatus
     }
     let orig = fs::read_to_string(&bak).map_err(|e| format!("Không đọc được backup YAML: {e}"))?;
     if yaml_path.is_file() {
+        set_write_deny_acl(&yaml_path, false)?;
         set_readonly(&yaml_path, false)?;
     }
     fs::write(&yaml_path, orig)
@@ -639,5 +731,16 @@ mod tests {
         assert!(once.contains("    locale: \"zh_CN\""));
         let twice = patch_product_settings_yaml(&once, "zh_CN");
         assert_eq!(twice.matches("- \"zh_CN\"").count(), 1);
+    }
+
+    #[test]
+    fn vng_trigger_fires_on_valorant_spawn_or_riot_ux_close() {
+        assert!(!should_trigger_vng_remove(false, false, false, false, false));
+        assert!(!should_trigger_vng_remove(true, true, true, false, false));
+        assert!(!should_trigger_vng_remove(true, false, false, false, false));
+        // Already running VALORANT must not trigger mid-session.
+        assert!(!should_trigger_vng_remove(false, false, true, true, true));
+        assert!(should_trigger_vng_remove(true, false, true, false, false));
+        assert!(should_trigger_vng_remove(false, false, false, false, true));
     }
 }

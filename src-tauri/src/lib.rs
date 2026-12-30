@@ -29,7 +29,6 @@ use watcher::{find_valorant_process, read_valorant_state_from_log, GameState};
 
 struct TrayHotkeyItems {
     match_item: MenuItem<tauri::Wry>,
-    overlay_item: MenuItem<tauri::Wry>,
     ytm_item: MenuItem<tauri::Wry>,
 }
 
@@ -135,19 +134,6 @@ fn toggle_ytm_window_blocking(app: &AppHandle, ytm: &Arc<YtmOverlayState>) {
     }
 }
 
-fn toggle_quick_overlay(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("overlay") {
-        let visible = win.is_visible().unwrap_or(false);
-        if visible {
-            let _ = win.hide();
-        } else {
-            let _ = win.center();
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
-    }
-}
-
 fn emit_log(app: &AppHandle, level: &str, message: impl Into<String>) {
     let _ = app.emit(
         "vasr://log",
@@ -216,20 +202,6 @@ fn register_match_hotkey(
         .map_err(|e| format!("Không đăng ký được hotkey '{hk}': {e}"))
 }
 
-fn register_overlay_hotkey(app: &AppHandle, hk: &str) -> Result<(), String> {
-    if hk.trim().is_empty() {
-        return Ok(());
-    }
-    let app_clone = app.clone();
-    app.global_shortcut()
-        .on_shortcut(hk, move |_app, _sc, ev| {
-            if ev.state == ShortcutState::Pressed {
-                toggle_quick_overlay(&app_clone);
-            }
-        })
-        .map_err(|e| format!("Không đăng ký được overlay hotkey '{hk}': {e}"))
-}
-
 fn register_ytm_hotkey(
     app: &AppHandle,
     hk: &str,
@@ -257,10 +229,6 @@ fn register_all_hotkeys(
 ) -> Result<(), String> {
     let _ = app.global_shortcut().unregister_all();
     register_match_hotkey(app, cfg.hotkey.trim(), cfg_arc.clone(), res_dirty.clone())?;
-    if let Err(e) = register_overlay_hotkey(app, cfg.overlay_hotkey.trim()) {
-        let _ = app.global_shortcut().unregister_all();
-        return Err(e);
-    }
     if let Err(e) = register_ytm_hotkey(app, cfg.ytm_hotkey.trim(), ytm_arc.clone()) {
         let _ = app.global_shortcut().unregister_all();
         return Err(e);
@@ -284,9 +252,27 @@ fn set_hotkeys_paused(
     }
 }
 
+fn allow_bg_path(app: &AppHandle, bg_path: &str) {
+    let trimmed = bg_path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let p = std::path::Path::new(trimmed);
+    if !p.is_file() {
+        return;
+    }
+    let scope = app.asset_protocol_scope();
+    let _ = scope.allow_file(p);
+    if let Some(parent) = p.parent() {
+        let _ = scope.allow_directory(parent, false);
+    }
+}
+
 #[tauri::command]
-fn get_config(state: State<'_, AppState>) -> VasrConfig {
-    state.config.lock().unwrap().clone()
+fn get_config(app: AppHandle, state: State<'_, AppState>) -> VasrConfig {
+    let cfg = state.config.lock().unwrap().clone();
+    allow_bg_path(&app, &cfg.bg_path);
+    cfg
 }
 
 #[tauri::command]
@@ -296,7 +282,6 @@ fn update_config(
     mut new_cfg: VasrConfig,
 ) -> Result<VasrConfig, String> {
     new_cfg.hotkey = new_cfg.hotkey.trim().to_string();
-    new_cfg.overlay_hotkey = new_cfg.overlay_hotkey.trim().to_string();
     new_cfg.ytm_hotkey = new_cfg.ytm_hotkey.trim().to_string();
 
     let mut cfg_guard = state.config.lock().unwrap();
@@ -324,7 +309,6 @@ fn update_config(
     }
     let non_empty: Vec<String> = [
         new_cfg.hotkey.as_str(),
-        new_cfg.overlay_hotkey.as_str(),
         new_cfg.ytm_hotkey.as_str(),
     ]
     .into_iter()
@@ -339,7 +323,6 @@ fn update_config(
     }
 
     let hotkeys_changed = old_cfg.hotkey != new_cfg.hotkey
-        || old_cfg.overlay_hotkey != new_cfg.overlay_hotkey
         || old_cfg.ytm_hotkey != new_cfg.ytm_hotkey;
 
     if hotkeys_changed || was_paused {
@@ -355,6 +338,10 @@ fn update_config(
         }
     }
 
+    new_cfg.bg_dim = new_cfg.bg_dim.min(95);
+    new_cfg.bg_blur = new_cfg.bg_blur.min(16);
+    allow_bg_path(&app, &new_cfg.bg_path);
+
     if let Err(e) = save_config(&new_cfg) {
         if hotkeys_changed {
             restore_old();
@@ -366,13 +353,288 @@ fn update_config(
     if hotkeys_changed {
         if let Some(items) = state.tray_items.get() {
             let _ = items.match_item.set_text(format!("Toggle Match / Native ({})", new_cfg.hotkey));
-            let _ = items.overlay_item.set_text(format!("Quick Overlay ({})", new_cfg.overlay_hotkey));
             let _ = items.ytm_item.set_text(format!("Full ytm-rs Overlay ({})", new_cfg.ytm_hotkey));
         }
     }
     let _ = app.emit("vasr://config", new_cfg.clone());
     emit_log(&app, "info", "Đã lưu cấu hình VASR.");
     Ok(new_cfg)
+}
+
+#[cfg(windows)]
+fn open_bg_file_dialog() -> Option<String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let filter: Vec<u16> = "Media (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm)\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.mp4;*.webm\0\0"
+        .encode_utf16()
+        .collect();
+    let title: Vec<u16> = "Chọn ảnh / GIF / video nền cho VASR\0"
+        .encode_utf16()
+        .collect();
+    let mut file_buf = vec![0u16; 4096];
+
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(file_buf.as_mut_ptr()),
+        nMaxFile: file_buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+
+    let ok = unsafe { GetOpenFileNameW(&mut ofn) }.as_bool();
+    if !ok {
+        return None;
+    }
+    let end = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+    let path = String::from_utf16_lossy(&file_buf[..end]);
+    if path.is_empty() { None } else { Some(path) }
+}
+
+#[cfg(not(windows))]
+fn open_bg_file_dialog() -> Option<String> {
+    None
+}
+
+#[tauri::command]
+async fn pick_background_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<VasrConfig>, String> {
+    let picked = tokio::task::spawn_blocking(open_bg_file_dialog)
+        .await
+        .map_err(|e| format!("Dialog task failed: {e}"))?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let p = std::path::Path::new(&path);
+    if !p.is_file() {
+        return Err("File không tồn tại.".into());
+    }
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "mp4" | "webm") {
+        return Err("Định dạng không hỗ trợ (chỉ nhận png, jpg, webp, gif, mp4, webm).".into());
+    }
+    allow_bg_path(&app, &path);
+
+    let updated = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.bg_path = path.clone();
+        save_config(&cfg)?;
+        cfg.clone()
+    };
+    let _ = app.emit("vasr://config", updated.clone());
+    emit_log(&app, "ok", format!("[BG] Đã đặt nền: {}", p.file_name().and_then(|n| n.to_str()).unwrap_or(&path)));
+    Ok(Some(updated))
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct WorkshopItem {
+    id: String,
+    title: String,
+    kind: String,
+    file_path: String,
+    preview_path: String,
+}
+
+fn is_supported_bg_ext(path: &std::path::Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "mp4" | "webm")
+}
+
+fn parse_steam_library_paths(vdf: &str) -> Vec<std::path::PathBuf> {
+    let Ok(re) = regex::Regex::new(r#""path"\s+"([^"]+)""#) else {
+        return Vec::new();
+    };
+    re.captures_iter(vdf)
+        .filter_map(|cap| cap.get(1).map(|m| m.as_str().replace("\\\\", "\\")))
+        .map(std::path::PathBuf::from)
+        .collect()
+}
+
+fn find_workshop_431960_dirs() -> Vec<std::path::PathBuf> {
+    let mut roots: Vec<std::path::PathBuf> = vec![
+        std::path::PathBuf::from(r"C:\Program Files (x86)\Steam"),
+        std::path::PathBuf::from(r"C:\Program Files\Steam"),
+        std::path::PathBuf::from(r"D:\Steam"),
+        std::path::PathBuf::from(r"D:\SteamLibrary"),
+        std::path::PathBuf::from(r"E:\Steam"),
+        std::path::PathBuf::from(r"E:\SteamLibrary"),
+    ];
+
+    let mut extra = Vec::new();
+    for root in &roots {
+        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(text) = std::fs::read_to_string(&vdf_path) {
+            extra.extend(parse_steam_library_paths(&text));
+        }
+    }
+    roots.extend(extra);
+
+    let mut dirs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for root in roots {
+        let candidate = root.join("steamapps").join("workshop").join("content").join("431960");
+        if candidate.is_dir() {
+            let key = candidate.to_string_lossy().to_ascii_lowercase();
+            if seen.insert(key) {
+                dirs.push(candidate);
+            }
+        }
+    }
+    dirs
+}
+
+fn parse_workshop_project(item_dir: &std::path::Path, json_str: &str) -> Option<WorkshopItem> {
+    let v: serde_json::Value = serde_json::from_str(json_str).ok()?;
+    let id = item_dir.file_name()?.to_string_lossy().to_string();
+    let title = v
+        .get("title")
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&id)
+        .to_string();
+    let wp_type = v
+        .get("type")
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let preview_path = v
+        .get("preview")
+        .and_then(|f| f.as_str())
+        .map(|rel| item_dir.join(rel))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            ["preview.jpg", "preview.png", "preview.gif", "preview.webp"]
+                .iter()
+                .map(|name| item_dir.join(name))
+                .find(|p| p.is_file())
+        })
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    if let Some(file_rel) = v.get("file").and_then(|f| f.as_str()) {
+        let full = item_dir.join(file_rel);
+        if full.is_file() && is_supported_bg_ext(&full) {
+            let ext = full
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let kind = if ext == "mp4" || ext == "webm" || wp_type == "video" {
+                "VIDEO"
+            } else {
+                "IMAGE"
+            };
+            return Some(WorkshopItem {
+                id,
+                title,
+                kind: kind.into(),
+                file_path: full.to_string_lossy().to_string(),
+                preview_path,
+            });
+        }
+    }
+
+    // Scene wallpapers use proprietary scene.pkg; fall back to preview image/gif so they remain selectable.
+    if !preview_path.is_empty() {
+        let prev = std::path::Path::new(&preview_path);
+        if prev.is_file() && is_supported_bg_ext(prev) {
+            let is_gif = prev
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.eq_ignore_ascii_case("gif"))
+                .unwrap_or(false);
+            return Some(WorkshopItem {
+                id,
+                title,
+                kind: if is_gif { "GIF" } else { "IMAGE" }.into(),
+                file_path: preview_path.clone(),
+                preview_path,
+            });
+        }
+    }
+    None
+}
+
+#[tauri::command]
+async fn scan_wallpaper_workshop(app: AppHandle) -> Result<Vec<WorkshopItem>, String> {
+    let (dirs, items) = tokio::task::spawn_blocking(|| {
+        let dirs = find_workshop_431960_dirs();
+        let mut items = Vec::new();
+        for base in &dirs {
+            let Ok(entries) = std::fs::read_dir(base) else { continue };
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let proj = dir.join("project.json");
+                if let Ok(content) = std::fs::read_to_string(&proj) {
+                    if let Some(item) = parse_workshop_project(&dir, &content) {
+                        items.push(item);
+                    }
+                }
+            }
+        }
+        items.sort_by(|a, b| a.title.to_ascii_lowercase().cmp(&b.title.to_ascii_lowercase()));
+        (dirs, items)
+    })
+    .await
+    .map_err(|e| format!("Workshop scan failed: {e}"))?;
+
+    for base in dirs {
+        let _ = app.asset_protocol_scope().allow_directory(&base, true);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+fn set_background_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<VasrConfig, String> {
+    let trimmed = path.trim().to_string();
+    if !trimmed.is_empty() {
+        let p = std::path::Path::new(&trimmed);
+        if !p.is_file() {
+            return Err("File không tồn tại.".into());
+        }
+        if !is_supported_bg_ext(p) {
+            return Err("Định dạng không hỗ trợ (chỉ nhận png, jpg, webp, gif, mp4, webm).".into());
+        }
+        allow_bg_path(&app, &trimmed);
+    }
+    let updated = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.bg_path = trimmed.clone();
+        save_config(&cfg)?;
+        cfg.clone()
+    };
+    let _ = app.emit("vasr://config", updated.clone());
+    if !trimmed.is_empty() {
+        let name = std::path::Path::new(&trimmed)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&trimmed);
+        emit_log(&app, "ok", format!("[BG] Đã đặt nền Workshop: {name}"));
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -560,18 +822,6 @@ fn media_control(app: AppHandle, action: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn hide_overlay(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("overlay") {
-        let _ = w.hide();
-    }
-}
-
-#[tauri::command]
-fn toggle_overlay_cmd(app: AppHandle) {
-    toggle_quick_overlay(&app);
-}
-
-#[tauri::command]
 fn toggle_ytm_overlay_cmd(app: AppHandle, state: State<'_, AppState>) {
     toggle_ytm_window(&app, &state.ytm_overlay);
 }
@@ -669,7 +919,7 @@ async fn zh_cn_unlock(
     let st = tokio::task::spawn_blocking(move || voice_swap::unlock_zh_cn(&paks))
         .await
         .map_err(|e| format!("Unlock zh_CN task failed: {e}"))??;
-    emit_log(&app, "ok", "[VOICE] Đã mở khóa zh_CN trong product_settings.yaml (Read-only). Mở Riot Client để tải gói tiếng Trung.");
+    emit_log(&app, "ok", "[VOICE] Đã mở khóa zh_CN (Read-only + Deny Write). Mở Riot Client → bấm Repair (1 lần) để tải gói tiếng Trung.");
     Ok(st)
 }
 
@@ -682,8 +932,135 @@ async fn zh_cn_restore(
     let st = tokio::task::spawn_blocking(move || voice_swap::restore_product_settings(&paks))
         .await
         .map_err(|e| format!("Restore YAML task failed: {e}"))??;
-    emit_log(&app, "info", "[VOICE] Đã khôi phục product_settings.yaml gốc (bỏ Read-only).");
+    emit_log(&app, "info", "[VOICE] Đã khôi phục product_settings.yaml gốc (gỡ Read-only & Deny Write).");
     Ok(st)
+}
+
+fn spawn_vng_bypass_loop(
+    app: AppHandle,
+    cfg_lock: Arc<Mutex<VasrConfig>>,
+    vng_bypass_active: Arc<AtomicBool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut sys = System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let (init_ux, _, init_val) = voice_swap::detect_riot_vng_processes(&sys);
+        let mut saw_riot_ux = init_ux;
+        let mut prev_val_any = init_val;
+        let mut saw_val_running = false;
+        let mut session_failed = init_val;
+        let mut removed_at: Option<std::time::Instant> = None;
+
+        loop {
+            let (enabled, paks_dir) = {
+                let c = cfg_lock.lock().unwrap();
+                (c.auto_vng_bypass, c.valorant_paks_dir.clone())
+            };
+            let active = vng_bypass_active.load(Ordering::SeqCst);
+
+            if !enabled && !active {
+                saw_riot_ux = false;
+                prev_val_any = false;
+                saw_val_running = false;
+                session_failed = false;
+                removed_at = None;
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                continue;
+            }
+
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            let (riot_ux, riot_services, val_any) = voice_swap::detect_riot_vng_processes(&sys);
+
+            if !val_any && !active {
+                session_failed = false;
+            }
+
+            if !active {
+                if enabled
+                    && !session_failed
+                    && voice_swap::should_trigger_vng_remove(
+                        saw_riot_ux,
+                        riot_ux,
+                        riot_services,
+                        prev_val_any,
+                        val_any,
+                    )
+                {
+                    let paks_clone = paks_dir.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        voice_swap::remove_vng_logo_if_present(&paks_clone)
+                    })
+                    .await
+                    {
+                        Ok(Ok(n)) if n > 0 => {
+                            vng_bypass_active.store(true, Ordering::SeqCst);
+                            saw_val_running = val_any;
+                            removed_at = Some(std::time::Instant::now());
+                            emit_log(
+                                &app,
+                                "ok",
+                                format!("[VNG] Đã tự xóa {n} file VNGLogo đúng lúc vào game (sẽ tự khôi phục khi tắt game)."),
+                            );
+                            show_osd(&app, "VASR // VNG BYPASS", "VNG LOGO", "REMOVED", "#10b981");
+                            let _ = app.emit("vasr://voice_swap_refresh", ());
+                        }
+                        Ok(Err(err)) => {
+                            session_failed = true;
+                            emit_log(
+                                &app,
+                                "warn",
+                                format!("[VNG] Bỏ qua phiên này (file đang bị game khóa): {err}"),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                saw_riot_ux = riot_ux;
+                prev_val_any = val_any;
+            } else {
+                if val_any {
+                    saw_val_running = true;
+                }
+                let timed_out = removed_at
+                    .map(|t| t.elapsed() >= std::time::Duration::from_secs(45))
+                    .unwrap_or(true);
+                if !val_any && (saw_val_running || timed_out) {
+                    let paks_clone = paks_dir.clone();
+                    if let Ok(Ok(n)) = tokio::task::spawn_blocking(move || {
+                        voice_swap::restore_vng_logo_if_backed_up(&paks_clone)
+                    })
+                    .await
+                    {
+                        if n > 0 {
+                            emit_log(
+                                &app,
+                                "info",
+                                format!("[VNG] VALORANT đã đóng → Tự khôi phục {n} file VNGLogo (tránh Repair lần sau)."),
+                            );
+                        }
+                    }
+                    vng_bypass_active.store(false, Ordering::SeqCst);
+                    saw_val_running = false;
+                    session_failed = false;
+                    saw_riot_ux = riot_ux;
+                    prev_val_any = val_any;
+                    removed_at = None;
+                    let _ = app.emit("vasr://voice_swap_refresh", ());
+                }
+            }
+
+            let delay_ms = if !vng_bypass_active.load(Ordering::SeqCst)
+                && !session_failed
+                && !val_any
+                && (riot_ux || riot_services)
+            {
+                150
+            } else {
+                1500
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        }
+    });
 }
 
 fn position_music_window(win: &tauri::WebviewWindow, corner: &str) {
@@ -796,7 +1173,8 @@ fn spawn_watcher_loop(
     res_dirty: Arc<AtomicBool>,
 ) {
     tauri::async_runtime::spawn(async move {
-        let mut sys = System::new_all();
+        let mut sys = System::new();
+        sys.refresh_memory();
         let cpu_threads = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(8);
@@ -894,17 +1272,20 @@ pub fn run() {
     let instalock_state = Arc::new(InstalockState::new());
     let ytm_state = Arc::new(YtmOverlayState::new());
     let res_dirty = Arc::new(AtomicBool::new(false));
+    let vng_bypass_active = Arc::new(AtomicBool::new(false));
     let tray_items = Arc::new(OnceLock::new());
     let setup_cfg = initial_cfg.clone();
     let setup_color = color_engine.clone();
     let setup_ytm = ytm_state.clone();
     let setup_res_dirty = res_dirty.clone();
+    let setup_vng_bypass = vng_bypass_active.clone();
     let setup_tray_items = tray_items.clone();
     let exit_cfg = initial_cfg.clone();
     let exit_color = color_engine.clone();
     let exit_instalock = instalock_state.clone();
     let exit_ytm = ytm_state.clone();
     let exit_res_dirty = res_dirty.clone();
+    let exit_vng_bypass = vng_bypass_active.clone();
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -928,15 +1309,13 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Register initial global hotkeys (Match/Native + Quick Overlay + Full ytm-rs Overlay)
-            let (hk, ov_hk, ytm_hk) = {
+            // Register initial global hotkeys (Match/Native + Full ytm-rs Overlay)
+            let (hk, ytm_hk, bg_path) = {
                 let c = setup_cfg.lock().unwrap();
-                (c.hotkey.clone(), c.overlay_hotkey.clone(), c.ytm_hotkey.clone())
+                (c.hotkey.clone(), c.ytm_hotkey.clone(), c.bg_path.clone())
             };
+            allow_bg_path(&handle, &bg_path);
             if let Err(e) = register_match_hotkey(&handle, &hk, setup_cfg.clone(), setup_res_dirty.clone()) {
-                emit_log(&handle, "warn", format!("[HOTKEY] {e}"));
-            }
-            if let Err(e) = register_overlay_hotkey(&handle, &ov_hk) {
                 emit_log(&handle, "warn", format!("[HOTKEY] {e}"));
             }
             if let Err(e) = register_ytm_hotkey(&handle, &ytm_hk, setup_ytm.clone()) {
@@ -953,18 +1332,16 @@ pub fn run() {
 
             // System Tray
             let open_i = MenuItem::with_id(app, "open", "Open VASR", true, None::<&str>)?;
-            let overlay_i = MenuItem::with_id(app, "overlay", format!("Quick Overlay ({ov_hk})"), true, None::<&str>)?;
             let ytm_i = MenuItem::with_id(app, "ytm_toggle", format!("Full ytm-rs Overlay ({ytm_hk})"), true, None::<&str>)?;
             let music_i = MenuItem::with_id(app, "music_toggle", "Mini Music HUD ON / OFF", true, None::<&str>)?;
             let toggle_i = MenuItem::with_id(app, "toggle", format!("Toggle Match / Native ({hk})"), true, None::<&str>)?;
             let _ = setup_tray_items.set(TrayHotkeyItems {
                 match_item: toggle_i.clone(),
-                overlay_item: overlay_i.clone(),
                 ytm_item: ytm_i.clone(),
             });
             let native_i = MenuItem::with_id(app, "native", "Return Native", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Exit VASR", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &overlay_i, &ytm_i, &music_i, &toggle_i, &native_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&open_i, &ytm_i, &music_i, &toggle_i, &native_i, &quit_i])?;
 
             let tray_cfg = setup_cfg.clone();
             let tray_ytm = setup_ytm.clone();
@@ -982,9 +1359,10 @@ pub fn run() {
                             let _ = w.unminimize();
                             let _ = w.show();
                             let _ = w.set_focus();
+                            let _ = w.emit("vasr://window_hidden", false);
+                            let _ = w.emit("vasr://window_active", true);
                         }
                     }
-                    "overlay" => toggle_quick_overlay(app),
                     "ytm_toggle" => toggle_ytm_window(app, &tray_ytm),
                     "music_toggle" => {
                         let mut c = tray_cfg.lock().unwrap();
@@ -1017,6 +1395,8 @@ pub fn run() {
                             let _ = w.unminimize();
                             let _ = w.show();
                             let _ = w.set_focus();
+                            let _ = w.emit("vasr://window_hidden", false);
+                            let _ = w.emit("vasr://window_active", true);
                         }
                     }
                 })
@@ -1032,18 +1412,37 @@ pub fn run() {
                 shared_in_match.clone(),
                 setup_res_dirty,
             );
+            spawn_vng_bypass_loop(handle.clone(), setup_cfg.clone(), setup_vng_bypass);
             spawn_smtc_loop(handle, setup_cfg, shared_val_pid, shared_in_match);
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                let _ = window.hide();
-                api.prevent_close();
+            match event {
+                WindowEvent::CloseRequested { api, .. } => {
+                    let _ = window.hide();
+                    if window.label() == "main" {
+                        let _ = window.emit("vasr://window_hidden", true);
+                        let _ = window.emit("vasr://window_active", false);
+                        #[cfg(windows)]
+                        unsafe {
+                            use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+                            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+                        }
+                    }
+                    api.prevent_close();
+                }
+                WindowEvent::Focused(focused) if window.label() == "main" => {
+                    let _ = window.emit("vasr://window_active", *focused);
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
             get_config,
             update_config,
+            pick_background_file,
+            scan_wallpaper_workshop,
+            set_background_path,
             set_hotkeys_paused,
             list_resolutions,
             get_current_res,
@@ -1060,8 +1459,6 @@ pub fn run() {
             arm_instalock,
             disarm_instalock,
             media_control,
-            hide_overlay,
-            toggle_overlay_cmd,
             toggle_ytm_overlay_cmd,
             voice_swap_status,
             voice_swap_backup_en,
@@ -1080,6 +1477,10 @@ pub fn run() {
             exit_instalock.stop();
             exit_ytm.restore();
             exit_color.lock().unwrap().close();
+            if exit_vng_bypass.swap(false, Ordering::SeqCst) {
+                let paks = exit_cfg.lock().unwrap().valorant_paks_dir.clone();
+                let _ = voice_swap::restore_vng_logo_if_backed_up(&paks);
+            }
             if exit_res_dirty.swap(false, Ordering::SeqCst) {
                 let native = exit_cfg.lock().unwrap().native_desktop.clone();
                 if let Ok((w, h)) = display::parse_resolution(&native) {
@@ -1093,6 +1494,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
+    use super::{parse_steam_library_paths, parse_workshop_project};
     use tauri_plugin_global_shortcut::Shortcut;
 
     #[test]
@@ -1132,5 +1534,31 @@ mod tests {
             }
         }
         assert!(failed.is_empty(), "Unsupported shortcut strings: {failed:?}");
+    }
+
+    #[test]
+    fn steam_vdf_and_workshop_project_parsing() {
+        let vdf = r#"
+        "libraryfolders" {
+            "0" { "path" "C:\\Program Files (x86)\\Steam" }
+            "1" { "path" "D:\\SteamLibrary" }
+        }
+        "#;
+        let libs = parse_steam_library_paths(vdf);
+        assert_eq!(libs.len(), 2);
+        assert_eq!(libs[1], std::path::PathBuf::from(r"D:\SteamLibrary"));
+
+        let tmp = std::env::temp_dir().join("vasr_ws_test_431960");
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("loop.mp4"), b"fake").unwrap();
+        let vid = parse_workshop_project(&tmp, r#"{"title":"Cyber 2K","type":"video","file":"loop.mp4"}"#).unwrap();
+        assert_eq!(vid.kind, "VIDEO");
+        assert_eq!(vid.title, "Cyber 2K");
+
+        std::fs::write(tmp.join("preview.gif"), b"GIF89a").unwrap();
+        let scene = parse_workshop_project(&tmp, r#"{"title":"Scene FX","type":"scene","file":"scene.pkg","preview":"preview.gif"}"#).unwrap();
+        assert_eq!(scene.kind, "GIF");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
