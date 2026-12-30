@@ -19,7 +19,7 @@
         "resizable": true,
         "decorations": true,
         "center": true,
-        "backgroundColor": "#090b0f"
+        "backgroundColor": "#000000"
       },
       {
         "label": "osd",
@@ -39,23 +39,29 @@
         "visible": false
       },
       {
-        "label": "overlay",
-        "url": "overlay.html",
-        "title": "VASR Quick Overlay",
-        "width": 460,
-        "height": 340,
+        "label": "music",
+        "url": "music.html",
+        "title": "VASR Music HUD",
+        "width": 324,
+        "height": 86,
+        "x": 24,
+        "y": 24,
         "resizable": false,
         "decorations": false,
         "transparent": true,
         "shadow": false,
         "alwaysOnTop": true,
         "skipTaskbar": true,
-        "center": true,
+        "focus": false,
         "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' https://media.valorant-api.com data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      },
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost https://media.valorant-api.com data:; media-src 'self' asset: http://asset.localhost https://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
     }
   },
   "bundle": {

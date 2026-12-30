@@ -56,11 +56,17 @@ pub fn set_ultimate_power_plan(enable: bool) -> Result<String, String> {
 
     let list = run_powercfg(&["/list"])?;
     let ult_re = Regex::new(
-        r"(?i)Power Scheme GUID:\s+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\s+\(Ultimate Performance\)",
+        r"(?i)([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\s+\(Ultimate Performance\)",
     )
     .unwrap();
     if let Some(caps) = ult_re.captures(&list) {
         return activate(&caps[1], "Ultimate Performance đã được kích hoạt.");
+    }
+    if list.to_ascii_lowercase().contains("e9a42b02-d5df-448d-aa00-03f14749eb61") {
+        return activate(
+            "e9a42b02-d5df-448d-aa00-03f14749eb61",
+            "Ultimate Performance đã được kích hoạt.",
+        );
     }
     if let Ok(dup) = run_powercfg(&["-duplicatescheme", "e9a42b02-d5df-448d-aa00-03f14749eb61"]) {
         if let Some(m) = guid_re.find(&dup) {
@@ -94,13 +100,8 @@ pub fn tune_valorant_process(pid: u32, high_prio: bool, skip_core_0: bool) -> Re
 
         let cores = std::thread::available_parallelism()
             .map(|n| n.get())
-            .unwrap_or(4)
-            .min(64);
-        let mask: usize = if skip_core_0 && cores > 1 {
-            ((1usize << cores).wrapping_sub(1)) & !1usize
-        } else {
-            (1usize << cores).wrapping_sub(1)
-        };
+            .unwrap_or(4);
+        let mask = compute_affinity_mask(cores, skip_core_0);
         let aff_res = SetProcessAffinityMask(handle, mask);
         let _ = CloseHandle(handle);
 
@@ -118,4 +119,33 @@ pub fn tune_valorant_process(pid: u32, high_prio: bool, skip_core_0: bool) -> Re
 #[cfg(not(windows))]
 pub fn tune_valorant_process(_pid: u32, high_prio: bool, skip_core_0: bool) -> Result<String, String> {
     Ok(format!("Simulated tune high={high_prio} skip0={skip_core_0}"))
+}
+
+fn compute_affinity_mask(cores: usize, skip_core_0: bool) -> usize {
+    let bits = usize::BITS as usize;
+    let clamped = cores.clamp(1, bits);
+    let all_mask = if clamped >= bits {
+        usize::MAX
+    } else {
+        (1usize << clamped) - 1
+    };
+    if skip_core_0 && clamped > 1 {
+        all_mask & !1usize
+    } else {
+        all_mask
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_affinity_mask;
+
+    #[test]
+    fn affinity_mask_handles_64_cores_without_overflow() {
+        assert_eq!(compute_affinity_mask(1, true), 1);
+        assert_eq!(compute_affinity_mask(4, false), 0b1111);
+        assert_eq!(compute_affinity_mask(4, true), 0b1110);
+        assert_eq!(compute_affinity_mask(64, false), usize::MAX);
+        assert_eq!(compute_affinity_mask(64, true), usize::MAX & !1usize);
+    }
 }

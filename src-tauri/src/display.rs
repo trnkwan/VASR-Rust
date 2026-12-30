@@ -18,6 +18,9 @@ pub fn parse_resolution(value: &str) -> Result<(u32, u32), String> {
         .next()
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| format!("Độ phân giải không hợp lệ: {value}"))?;
+    if parts.next().is_some() {
+        return Err(format!("Độ phân giải không hợp lệ: {value}"));
+    }
     if !(640..=16384).contains(&w) || !(480..=16384).contains(&h) {
         return Err(format!("Kích thước màn hình ngoài phạm vi: {w}x{h}"));
     }
@@ -107,4 +110,17 @@ pub fn get_supported_resolutions() -> Vec<String> {
 #[cfg(not(windows))]
 pub fn set_windows_resolution(width: u32, height: u32, _temporary: bool) -> Result<String, String> {
     Ok(format!("Simulated switch to {width}x{height}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_resolution;
+
+    #[test]
+    fn parse_resolution_rejects_malformed() {
+        assert_eq!(parse_resolution("1080x1080").unwrap(), (1080, 1080));
+        assert_eq!(parse_resolution("1920X1080 (Native)").unwrap(), (1920, 1080));
+        assert!(parse_resolution("1080x1080x999").is_err());
+        assert!(parse_resolution("320x240").is_err());
+    }
 }
